@@ -10,7 +10,8 @@ import { fileURLToPath } from 'node:url';
 const here = dirname(fileURLToPath(import.meta.url));
 const src = join(here, '..', '..', 'web');
 // Không đặt trong .wrangler/ – plugin Cloudflare của Vite bỏ qua file trong thư mục đó.
-const dst = join(here, '..', '.web');
+const port0 = process.env.E2E_WEB_PORT || '4322';
+const dst = join(here, '..', port0 === '4322' ? '.web' : `.web-${port0}`); // mỗi cổng một bản sao (Astro: 1 dev server / thư mục)
 const port = process.env.E2E_WEB_PORT || '4322';
 const apiPort = process.env.E2E_API_PORT || '8788';
 const SKIP = new Set(['node_modules', '.astro', '.cloudflare', 'dist', '.wrangler']);

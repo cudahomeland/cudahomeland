@@ -4,7 +4,7 @@
 //   E2E_WEB_URL=https://staging.example E2E_API_URL=https://staging.example npm test   → chạy trên môi trường khác
 // Trên Windows dùng sẵn Microsoft Edge; CI đặt PW_BROWSER_CHANNEL=chromium.
 import { defineConfig } from '@playwright/test';
-import { API_PORT, API_URL, WEB_PORT, WEB_URL } from './env';
+import { API_PORT, API_URL, WEB_DOWN_PORT, WEB_DOWN_URL, WEB_PORT, WEB_URL } from './env';
 
 const local = !process.env.E2E_API_URL;
 
@@ -41,6 +41,16 @@ export default defineConfig({
           command: 'node scripts/start-web.mjs',
           url: `${WEB_URL}/robots.txt`,
           env: { E2E_WEB_PORT: String(WEB_PORT), E2E_API_PORT: String(API_PORT) },
+          reuseExistingServer: false,
+          timeout: 240_000,
+          stdout: 'pipe',
+        },
+        // Website nối vào một cổng API không có ai nghe → kiểm tra proxy /api/v1 khi API mất kết nối
+        // (giống lúc `wrangler dev` đang build lại, hoặc Worker API lỗi ở production)
+        {
+          command: 'node scripts/start-web.mjs',
+          url: `${WEB_DOWN_URL}/robots.txt`,
+          env: { E2E_WEB_PORT: String(WEB_DOWN_PORT), E2E_API_PORT: '9' },
           reuseExistingServer: false,
           timeout: 240_000,
           stdout: 'pipe',

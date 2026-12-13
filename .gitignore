@@ -20,7 +20,7 @@ dist/
 e2e/report/
 e2e/results/
 e2e/.auth/
-e2e/.web/
+e2e/.web*/
 e2e/.*.log
 test-results/
 playwright-report/
