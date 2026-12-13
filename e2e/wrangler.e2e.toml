@@ -1,0 +1,31 @@
+# Worker API dùng riêng cho E2E: chạy bản đã build sẵn ở ../api/build (không tự build lại,
+# để không ghi đè lúc session phát triển đang chạy `wrangler dev`), D1 + R2 cục bộ tách biệt.
+name = "vreg-api-e2e"
+main = "../api/build/index.js"
+compatibility_date = "2026-11-01"
+workers_dev = true
+
+[vars]
+ENVIRONMENT = "development"
+APP_VERSION = "e2e"
+CORS_ORIGIN = "http://localhost:4322"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "vreg-e2e"
+database_id = "00000000-0000-0000-0000-0000000000e2"
+migrations_dir = "../api/migrations"
+
+[[r2_buckets]]
+binding = "FILES"
+bucket_name = "vreg-files-e2e"
+
+[[ratelimits]]
+name = "WRITE_LIMITER"
+namespace_id = "2001"
+simple = { limit = 1000, period = 60 }
+
+[[ratelimits]]
+name = "UPLOAD_LIMITER"
+namespace_id = "2002"
+simple = { limit = 1000, period = 60 }

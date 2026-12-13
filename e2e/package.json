@@ -1,0 +1,16 @@
+{
+  "name": "vreg-cloudflare-e2e",
+  "private": true,
+  "type": "module",
+  "description": "Kiểm thử E2E bản Cloudflare: API Rust Worker (D1 + R2 cục bộ) và website Astro",
+  "scripts": {
+    "test": "playwright test",
+    "test:api": "playwright test --project=api",
+    "test:browser": "playwright test --project=browser",
+    "report": "playwright show-report report"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.0",
+    "@types/node": "^22.0.0"
+  }
+}

@@ -8,7 +8,7 @@ Thư mục này do session review sở hữu; session build không sửa ở đ�
 |---|---|---|
 | API | `wrangler dev` (Miniflare: D1 + R2 local, `--persist-to .wrangler/e2e`) | cần `wrangler.toml` với binding `DB`, `FILES`, (tuỳ) `WRITE_LIMITER`/`UPLOAD_LIMITER`, var `ENVIRONMENT=development`, `CORS_ORIGIN` |
 | Frontend | `astro dev` hoặc `astro build && wrangler pages dev dist` | Worker **không có CORS** → frontend phải gọi API cùng origin (proxy `/api/*` → worker, hoặc Pages Functions/route). Test chạy qua origin của Pages. |
-| Dữ liệu | `wrangler d1 migrations apply --local` + `e2e/seed.sql` | migration chỉ seed `projects`; cần seed thêm user mỗi vai trò (SUPER_ADMIN, ADMIN, GIS_EDITOR, SALES), phân quyền dự án, tin/tài liệu/sản phẩm mẫu. Hash mật khẩu sinh 1 lần bằng `hash_password` (định dạng `scrypt:16384:8:1:…`), mật khẩu lấy từ `DEV_SEED_PASSWORD`. |
+| Dữ liệu | `wrangler d1 migrations apply --local` + `e2e/seed.sql` | migration chỉ seed `projects`; cần seed thêm user mỗi vai trò (SUPER_ADMIN, ADMIN, GIS_EDITOR, SALES), phân quyền dự án, tin/tài liệu/sản phẩm mẫu. Hash mật khẩu sinh 1 lần bằng `hash_password` (định dạng `scrypt:16384:8:1:…`), mật khẩu sinh ngẫu nhiên mỗi lần chạy (scripts/start-api.mjs → .wrangler/password). |
 | Reset | xoá `.wrangler/e2e` rồi migrate + seed trước mỗi lần chạy (globalSetup) | test chạy `workers: 1` như bản cũ vì dùng chung DB |
 
 Công cụ: **Playwright** cho cả hai tầng — `request` fixture cho API (thay supertest), `page` cho trình duyệt. Một `playwright.config.ts`, 2 project: `api` và `browser` (Chromium CI, Edge local như `tests/browser`).
