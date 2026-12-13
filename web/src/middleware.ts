@@ -4,7 +4,8 @@ import { defineMiddleware } from 'astro:middleware';
 const CSP = [
   "default-src 'self'",
   // 'unsafe-eval': giao diện widget CesiumJS (knockout); 'wasm-unsafe-eval': bộ giải nén mô hình 3D (Draco/KTX2)
-  "script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'",
+  // blob:: worker của Cesium (dựng lưới mặt đất) nạp mã bằng importScripts(blob:…) — thiếu thì cảnh 3D đen xì, chỉ còn sao
+  "script-src 'self' blob: 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'",
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob: https:",
   "font-src 'self' data:",
