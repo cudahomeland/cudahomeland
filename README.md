@@ -81,7 +81,7 @@ npx wrangler d1 create vreg                 # chép database_id vào wrangler.to
 npx wrangler r2 bucket create vreg-files
 npx wrangler d1 migrations apply vreg --remote
 node ..\tools\create-admin.mjs ban@congty.vn "Họ Tên" --remote
-.deploy.cmd                                # build Rust + deploy Worker API "vreg-api"
+.\deploy.cmd                             # build Rust + deploy Worker API "vreg-api"
 
 cd ..\web
 copy .env.example .env                      # sửa PUBLIC_SITE_URL, nguồn ảnh vệ tinh…
