@@ -1,0 +1,30 @@
+# Rust / wasm
+target/
+build/
+pkg/
+
+# Node / Astro
+node_modules/
+dist/
+.astro/
+
+# Cloudflare local state & secrets
+.wrangler/
+.dev.vars
+.dev.vars.*
+.env
+.env.*
+!.env.example
+
+# Playwright
+e2e/report/
+e2e/results/
+e2e/.auth/
+test-results/
+playwright-report/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

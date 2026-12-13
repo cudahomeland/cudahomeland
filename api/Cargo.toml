@@ -1,0 +1,36 @@
+[package]
+name = "vreg-api"
+version = "0.1.0"
+edition = "2021"
+description = "Vietnam Real Estate GIS – REST API chạy trên Cloudflare Workers (D1 + R2)"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+worker = { version = "0.9", features = ["d1"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+wasm-bindgen = "0.2"
+js-sys = "0.3"
+uuid = { version = "1", features = ["v4", "js"] }
+getrandom = { version = "0.3", features = ["wasm_js"] }
+sha2 = "0.10"
+hex = "0.4"
+base64 = "0.22"
+scrypt = { version = "0.11", default-features = false }
+geo = "0.34"
+unicode-normalization = "0.1"
+percent-encoding = "2"
+url = "2"
+imagesize = "0.13"
+crc32fast = "1"
+futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
+console_error_panic_hook = "0.1"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
