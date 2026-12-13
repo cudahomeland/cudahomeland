@@ -39,6 +39,4 @@ Giữ danh sách việc (update_plan) theo đúng 4 bước dưới đây. Trả
 1. `git -C cloudflare add -A` (kiểm tra không có `.dev.vars`, `.env`, `tools/out/`, `public/cesium` – đã có trong `.gitignore`), commit message tiếng Việt mô tả thay đổi, kết thúc bằng dòng attribution theo nhắc nhở hệ thống.
 2. `git -C cloudflare push origin main`. Push lỗi (xác thực, xung đột) → báo nguyên văn lỗi, không force-push.
 3. Kết thúc bằng **một câu hỏi** cho người dùng: đã test trên local chưa, có deploy lên Cloudflare không (AskUserQuestion: "Đã test, deploy luôn" / "Chưa, để mình test" / "Không deploy").
-4. Chỉ khi người dùng đồng ý deploy: làm theo mục "Triển khai lên Cloudflare" trong `cloudflare/README.md`
-   (`wrangler d1 migrations apply vreg --remote`, `wrangler deploy` cho `api/`, `npm run deploy` cho `web/`). Cần `database_id` thật trong
-   `api/wrangler.toml` — chưa có thì hỏi người dùng trước khi tạo tài nguyên mới (`wrangler d1 create`, `r2 bucket create`).
+4. Chỉ khi người dùng đồng ý deploy: làm theo skill **deploy** (`.claude/skills/deploy/SKILL.md`): migration, API rồi web, kiểm tra sau deploy, nhờ phiên e2e smoke test production ở chế độ chỉ đọc.

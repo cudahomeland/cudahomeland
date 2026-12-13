@@ -89,7 +89,7 @@ npx cf auth login                           # lần đầu: CLI "cf" của Cloud
 npm run deploy                              # Worker website "vreg-web" (tự tạo KV SESSION của Astro)
 ```
 
-Sau đó vào Cloudflare Dashboard → Workers → `vreg-web` → **Domains & Routes** để gắn tên miền (vd `cudahomeland.vn`).
+Tên miền `cudahomeland.vn` (zone trên Cloudflare) được gắn tự động khi deploy web, qua `domains` trong `web/cloudflare.config.ts`; `www` chuyển về tên miền chính. Quy trình deploy đầy đủ: `.claude/skills/deploy/SKILL.md`.
 Gửi `https://<tên miền>/sitemap.xml` cho Google Search Console.
 
 ## Chuyển dữ liệu từ hệ thống cũ
