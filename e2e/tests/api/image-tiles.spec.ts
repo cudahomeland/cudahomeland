@@ -92,3 +92,23 @@ test('ẩn lớp (chuyển riêng tư) → tile công khai ngừng phục vụ n
   await ok(admin.patch(`${P}/admin/layers/${layer.layerId}`, { data: { visibility: 'public' } }));
   expect((await a.get(url)).status()).toBe(200);
 });
+
+test('kiểm tra quyền xem lớp ảnh (/access): công khai → 204 no-store; ẩn/không tồn tại/không phải ảnh → 404; cookie không làm thay đổi kết quả', async () => {
+  const a = await anon();
+  const url = `${P}/layers/${layer.layerId}/access`;
+  const r = await a.get(url);
+  expect(r.status()).toBe(204);
+  expect(r.headers()['cache-control']).toContain('no-store');
+  expect((await a.get(`${P}/layers/00000000-0000-4000-8000-000000000000/access`)).status()).toBe(404);
+  expect((await a.get(`${P}/layers/khong-phai-uuid/access`)).status()).toBe(404);
+  const admin = await login(f.users.admin.email);
+  await ok(admin.patch(`${P}/admin/layers/${layer.layerId}`, { data: { visibility: 'private' } }));
+  try {
+    expect((await a.get(url)).status()).toBe(404);
+    // người có quyền xem lớp riêng tư vẫn nhận 404: route chỉ trả lời "còn công khai không"
+    expect((await admin.get(url)).status()).toBe(404);
+  } finally {
+    await ok(admin.patch(`${P}/admin/layers/${layer.layerId}`, { data: { visibility: 'public' } }));
+  }
+  expect((await a.get(url)).status()).toBe(204);
+});

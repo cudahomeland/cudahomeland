@@ -40,7 +40,8 @@ export default defineConfig({
         {
           command: 'node scripts/start-web.mjs',
           url: `${WEB_URL}/robots.txt`,
-          env: { E2E_WEB_PORT: String(WEB_PORT), E2E_API_PORT: String(API_PORT) },
+          // LAYER_ACCESS_TTL=0: proxy hỏi lại quyền xem lớp ảnh mỗi lần trúng cache → ẩn lớp có hiệu lực ngay
+          env: { E2E_WEB_PORT: String(WEB_PORT), E2E_API_PORT: String(API_PORT), LAYER_ACCESS_TTL: '0' },
           reuseExistingServer: false,
           timeout: 240_000,
           stdout: 'pipe',
