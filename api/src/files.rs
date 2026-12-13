@@ -261,6 +261,51 @@ pub async fn upload(c: &mut Ctx, project_id: &str) -> ApiResult<Response> {
     json_status(&v, 201)
 }
 
+/// Hàng đợi: file đang chờ trình duyệt xử lý (hoặc đang xử lý nhưng bỏ dở quá 10 phút), trong các dự án được phép.
+pub async fn queue(c: &mut Ctx) -> ApiResult<Response> {
+    let u = c.require("layer.manage")?;
+    let stale = js_sys::Date::new_0();
+    stale.set_time(stale.get_time() - 10.0 * 60.0 * 1000.0);
+    let stale = stale.to_iso_string().as_string().unwrap_or_default();
+    let mut sql = format!(
+        "SELECT {FILE_COLUMNS} FROM {FILE_FROM} WHERE (f.status = 'queued' OR (f.status = 'processing' AND (f.locked_at IS NULL OR f.locked_at < ?)))
+           AND f.file_type <> 'dwg' AND f.attempts < 3"
+    );
+    let mut params: Vec<P> = p![stale];
+    if let Some(ids) = c.scope(&u).await? {
+        if ids.is_empty() {
+            return json_ok(&json!([]));
+        }
+        sql.push_str(" AND f.project_id IN (SELECT value FROM json_each(?))");
+        params.push(P::from(serde_json::to_string(&ids).unwrap_or_default()));
+    }
+    sql.push_str(" ORDER BY f.created_at LIMIT 10");
+    let rows = query(&c.db, &sql, &params).await?;
+    json_ok(&rows.iter().map(to_map_file).collect::<Vec<_>>())
+}
+
+/// Nhận xử lý một file (khoá 10 phút) – tránh hai tab quản trị cùng xử lý một file.
+pub async fn claim(c: &mut Ctx, id: &str) -> ApiResult<Response> {
+    c.require("layer.manage")?;
+    let row = load_scoped(c, id).await?;
+    let now = now_iso();
+    let stale = js_sys::Date::new_0();
+    stale.set_time(stale.get_time() - 10.0 * 60.0 * 1000.0);
+    let stale = stale.to_iso_string().as_string().unwrap_or_default();
+    let n = exec(
+        &c.db,
+        "UPDATE map_files SET status = 'processing', locked_at = ?, attempts = attempts + 1, updated_at = ?
+          WHERE id = ? AND (status = 'queued' OR (status = 'processing' AND (locked_at IS NULL OR locked_at < ?)))",
+        &p![&now, &now, id, stale],
+    )
+    .await?;
+    if n == 0 {
+        return conflict("File đang được xử lý ở nơi khác");
+    }
+    let _ = row;
+    json_ok(&to_map_file(&reload(c, id).await?))
+}
+
 /// Kết quả xử lý file trên trình duyệt (cho file "queued": vừa tải lên, xử lý lại, đổi trang PDF).
 pub async fn artifacts(c: &mut Ctx, id: &str) -> ApiResult<Response> {
     let u = c.require("layer.manage")?;
@@ -401,6 +446,14 @@ pub async fn artifact(c: &mut Ctx, id: &str, kind: &str) -> ApiResult<Response> 
         "preview" if is_raster(&ftype) => (display_name(&ftype), "", "Không có ảnh xem trước"),
         "preview" => return not_found("Không có ảnh xem trước"),
         "thumb" => ("thumb.jpg", "", "Không có dữ liệu"),
+        // Ảnh độ phân giải đầy đủ để dựng tile: trang PDF đã render, hoặc chính ảnh gốc JPG/PNG
+        "rendered" if ftype == "pdf" => ("rendered.png", "image/png", "Không có ảnh"),
+        "rendered" if is_raster(&ftype) => {
+            let key = row.s("storage_key");
+            let mime = if ftype == "jpg" { "image/jpeg" } else { "image/png" };
+            return storage::serve(c, Serve { key: &key, mime, cache: "private, max-age=300", download_name: None, inline: false }, "Không có ảnh").await;
+        }
+        "rendered" => return not_found("Không có ảnh"),
         _ => ("source.geojson", "application/json", "Không có dữ liệu"),
     };
     let key = sibling_key(&row.s("storage_key"), name);
@@ -475,6 +528,48 @@ pub async fn layer_tile(c: &mut Ctx, layer_id: &str, z: &str, x: &str, y: &str) 
     }
 }
 
+
+fn tiles_done_key(storage_key: &str, layer_id: &str, clip: &str) -> String {
+    sibling_key(storage_key, &format!("tiles-{}-{clip}/done.json", layer_id.to_lowercase()))
+}
+
+/// Lớp ảnh chưa có bộ tile cho vùng hiển thị hiện tại (vừa công bố, khôi phục, hoặc dự án đổi ranh giới)
+/// → trình duyệt của người quản trị dựng tile rồi gửi lên.
+pub async fn tile_queue(c: &mut Ctx) -> ApiResult<Response> {
+    let u = c.require("layer.manage")?;
+    let mut sql = "SELECT l.id, l.project_id, l.source_config, f.id AS file_id, f.storage_key, f.file_type, f.metadata, p.boundary_hash, p.clip_margin_m
+      FROM map_layers l JOIN map_files f ON f.id = l.file_id JOIN projects p ON p.id = l.project_id
+     WHERE l.layer_type = 'image' AND l.status <> 'archived' AND f.status = 'ready'"
+        .to_string();
+    let mut params: Vec<P> = vec![];
+    if let Some(ids) = c.scope(&u).await? {
+        if ids.is_empty() {
+            return json_ok(&json!([]));
+        }
+        sql.push_str(" AND l.project_id IN (SELECT value FROM json_each(?))");
+        params.push(P::from(serde_json::to_string(&ids).unwrap_or_default()));
+    }
+    sql.push_str(" ORDER BY l.updated_at DESC LIMIT 50");
+    let rows = query(&c.db, &sql, &params).await?;
+    let mut out = vec![];
+    for r in rows {
+        let clip = clip_key(&r);
+        if storage::exists(&c.bucket, &tiles_done_key(&r.s("storage_key"), &r.s("id"), &clip)).await?.is_some() {
+            continue;
+        }
+        let m = r.j("metadata", json!({}));
+        out.push(json!({
+            "layerId": r.s("id"), "projectId": r.s("project_id"), "fileId": r.s("file_id"), "fileType": r.s("file_type"),
+            "coordinates": r.j("source_config", json!({}))["coordinates"], "clipKey": clip,
+            "width": m["width"], "height": m["height"],
+            "imageUrl": format!("/api/v1/admin/files/{}/{}", r.s("file_id"), if r.s("file_type") == "pdf" { "rendered" } else { "preview" }),
+        }));
+        if out.len() >= 5 {
+            break;
+        }
+    }
+    json_ok(&out)
+}
 /// Vùng hiển thị của dự án (ranh giới đã nới viền) để trình duyệt cắt tile khi dựng.
 pub async fn clip_area(c: &mut Ctx, project_id: &str) -> ApiResult<Response> {
     let u = c.require("project.read")?;
@@ -526,6 +621,15 @@ pub async fn upload_tiles(c: &mut Ctx, layer_id: &str) -> ApiResult<Response> {
             return bad(format!("Tile {k} không phải WebP"));
         }
         storage::put(&c.bucket, &tile_key(&r.s("storage_key"), layer_id, &clip, z, x, y), data, "image/webp").await?;
+    }
+    if storage::form_text(&form, "done").as_deref() == Some("1") {
+        let marker = json!({ "at": now_iso(), "by": u.id }).to_string().into_bytes();
+        storage::put(&c.bucket, &tiles_done_key(&r.s("storage_key"), layer_id, &clip), marker, "application/json").await?;
+        // Mức zoom đã dựng → nguồn tile của lớp (MapLibre phóng to tile ở mức cao nhất thay vì hiện ô trống)
+        let zr = |k: &str| storage::form_text(&form, k).and_then(|v| v.parse::<i64>().ok()).filter(|z| (0..=24).contains(z));
+        if let (Some(minz), Some(maxz)) = (zr("minzoom"), zr("maxzoom")) {
+            exec(&c.db, "UPDATE map_layers SET source_config = json_set(source_config, '$.minzoom', ?, '$.maxzoom', ?) WHERE id = ?", &p![minz.min(maxz), maxz, layer_id]).await?;
+        }
     }
     json_ok(&json!({ "stored": n, "clipKey": clip }))
 }

@@ -83,7 +83,7 @@ async fn handle(req: Request, env: Env, method: &str, path: &str) -> ApiResult<R
 /// Giới hạn tần suất ghi theo IP bằng Rate Limiting binding (bỏ qua nếu chưa khai báo).
 async fn rate_limit(c: &Ctx, method: &str, path: &str) -> ApiResult<()> {
     let upload = method == "POST"
-        && ["files", "media", "models-3d", "panoramas", "import", "images", "avatar", "pyramid"].iter().any(|k| path.split('/').any(|s| s == *k));
+        && ["files", "media", "models-3d", "panoramas", "import", "images", "avatar", "artifacts", "tiles"].iter().any(|k| path.split('/').any(|s| s == *k));
     let binding = if upload { "UPLOAD_LIMITER" } else { "WRITE_LIMITER" };
     let Ok(limiter) = c.env.rate_limiter(binding) else { return Ok(()) };
     let key = format!("{binding}|{}", c.ip().unwrap_or_default());
@@ -230,6 +230,7 @@ async fn route(c: &mut Ctx, m: &str, s: &[&str]) -> ApiResult<Response> {
         ("GET", ["admin", "projects", id, "boundary"]) => admin_layers::get_boundary(c, id).await,
         ("PUT", ["admin", "projects", id, "boundary"]) => admin_layers::set_boundary(c, id).await,
         ("PUT", ["admin", "projects", id, "layer-clip"]) => admin_layers::set_layer_clip(c, id).await,
+        ("GET", ["admin", "layers", "tile-queue"]) => files::tile_queue(c).await,
         ("GET", ["admin", "layers", id]) => admin_layers::get(c, id).await,
         ("PATCH", ["admin", "layers", id]) => admin_layers::update(c, id).await,
         ("POST", ["admin", "layers", id, "publish"]) => admin_layers::publish(c, id).await,
@@ -241,14 +242,16 @@ async fn route(c: &mut Ctx, m: &str, s: &[&str]) -> ApiResult<Response> {
         ("POST", ["admin", "projects", id, "files"]) => files::upload(c, id).await,
         ("GET", ["admin", "projects", id, "files"]) => files::list(c, id).await,
         ("GET", ["admin", "projects", id, "clip-area"]) => files::clip_area(c, id).await,
+        ("GET", ["admin", "files", "queue"]) => files::queue(c).await,
         ("GET", ["admin", "files", id]) => files::get(c, id).await,
         ("POST", ["admin", "files", id, "retry"]) => files::retry(c, id).await,
+        ("POST", ["admin", "files", id, "claim"]) => files::claim(c, id).await,
         ("POST", ["admin", "files", id, "artifacts"]) => files::artifacts(c, id).await,
         ("GET", ["admin", "files", id, "original"]) => files::original_for_processing(c, id).await,
         ("DELETE", ["admin", "files", id]) => files::remove(c, id).await,
         ("GET", ["admin", "files", id, "pages", n]) => files::pdf_page_thumb(c, id, n).await,
         ("POST", ["admin", "files", id, "pdf-page"]) => files::set_pdf_page(c, id).await,
-        ("GET", ["admin", "files", id, kind @ ("preview" | "thumb" | "source")]) => files::artifact(c, id, kind).await,
+        ("GET", ["admin", "files", id, kind @ ("preview" | "thumb" | "source" | "rendered")]) => files::artifact(c, id, kind).await,
         ("GET", ["admin", "files", id, "download"]) => files::download(c, id).await,
         ("POST", ["admin", "layers", id, "tiles"]) => files::upload_tiles(c, id).await,
         ("POST", ["admin", "files", id, "georeference"]) => georef::create(c, id).await,

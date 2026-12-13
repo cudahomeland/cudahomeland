@@ -1,0 +1,78 @@
+---
+import Base from '@/layouts/Base.astro';
+import SsrHeader from '@/partials/SsrHeader.astro';
+import Home from '@/islands/Home';
+import { apiGet, clip, fmtPrice, SITE_DESCRIPTION, SITE_NAME } from '@/server/api';
+import type { NewsSummary, Page, PropertySummary, PublicProject } from '@/shared/types';
+import { PROPERTY_TYPE_LABEL, SALE_STATUS_LABEL } from '@/shared/types';
+
+// Trang chủ có tham số chọn dự án/sản phẩm (?project=…&property=…) → canonical luôn là "/"
+const [projects, news, props] = await Promise.all([
+  apiGet<PublicProject[]>('/projects?limit=200'),
+  apiGet<Page<NewsSummary>>('/news?limit=6'),
+  apiGet<Page<PropertySummary>>('/properties?limit=24'),
+]);
+const list = (projects ?? []).filter((p) => p.code);
+const jsonLd = [
+  {
+    '@context': 'https://schema.org',
+    '@type': 'ItemList',
+    name: `Dự án bất động sản của ${SITE_NAME}`,
+    itemListElement: list.slice(0, 100).map((p, i) => ({
+      '@type': 'ListItem',
+      position: i + 1,
+      item: {
+        '@type': 'Place',
+        name: p.name,
+        description: clip(p.description, 200) || undefined,
+        address: p.province ? { '@type': 'PostalAddress', addressRegion: p.province, addressCountry: 'VN' } : undefined,
+        geo: p.location ? { '@type': 'GeoCoordinates', longitude: p.location[0], latitude: p.location[1] } : undefined,
+        url: new URL(`/?project=${p.id}`, Astro.site).href,
+      },
+    })),
+  },
+];
+Astro.response.headers.set('Cache-Control', 'public, max-age=60, s-maxage=300');
+---
+<Base description={SITE_DESCRIPTION} jsonLd={jsonLd}>
+  <div id="ssr" class="ssr">
+    <SsrHeader />
+    <h1>{SITE_NAME} – Bản đồ GIS bất động sản đa dự án</h1>
+    <p>{SITE_DESCRIPTION}</p>
+    <p class="ssr-loading">Đang tải bản đồ tương tác…</p>
+    {list.length > 0 && (
+      <section>
+        <h2>Các dự án</h2>
+        <ul class="cards">
+          {list.map((p) => (
+            <li>
+              <h3><a href={`/?project=${p.id}`}>{p.name}</a></h3>
+              <p>{[p.projectType, p.province].filter(Boolean).join(' · ')}</p>
+              {p.description && <p>{clip(p.description, 220)}</p>}
+            </li>
+          ))}
+        </ul>
+      </section>
+    )}
+    {props && props.items.length > 0 && (
+      <section>
+        <h2>Sản phẩm mới</h2>
+        <ul class="cards">
+          {props.items.map((p) => (
+            <li>
+              <h3><a href={`/properties/${p.id}`}>{p.title || `${PROPERTY_TYPE_LABEL[p.propertyType]} ${p.code}`}</a></h3>
+              <p>{PROPERTY_TYPE_LABEL[p.propertyType]} · {p.areaM2 ? `${p.areaM2} m²` : ''} · {fmtPrice(p.price)} · {SALE_STATUS_LABEL[p.saleStatus]}</p>
+            </li>
+          ))}
+        </ul>
+      </section>
+    )}
+    {news && news.items.length > 0 && (
+      <section>
+        <h2>Tin tức mới</h2>
+        <ul>{news.items.map((n) => <li><a href={`/tin-tuc/${n.slug}`}>{n.title}</a></li>)}</ul>
+      </section>
+    )}
+  </div>
+  <Home client:only="react" url={Astro.url.pathname + Astro.url.search} />
+</Base>

@@ -134,7 +134,28 @@ pub struct Serve<'a> {
 /// Phục vụ một object R2 (hỗ trợ Range "bytes=a-b" cho trình xem PDF/video). Không có → 404.
 pub async fn serve(c: &Ctx, s: Serve<'_>, not_found_msg: &str) -> ApiResult<Response> {
     let range_header = c.req.headers().get("range").ok().flatten();
-    let range = range_header.as_deref().and_then(parse_range);
+    let mut range = range_header.as_deref().and_then(parse_range);
+    if let Some(r) = range.clone() {
+        // R2 báo lỗi (500) với Range vượt kích thước → kiểm trước, trả 416 theo RFC 9110
+        let Some(total) = exists(&c.bucket, s.key).await? else { return not_found(not_found_msg) };
+        let start = match r {
+            Range::OffsetWithLength { offset, .. } | Range::OffsetToEnd { offset } => offset,
+            Range::Suffix { suffix } => if suffix == 0 { total } else { 0 },
+            _ => 0,
+        };
+        if total == 0 || start >= total {
+            let mut resp = Response::empty()?.with_status(416);
+            resp.headers_mut().set("Content-Range", &format!("bytes */{total}"))?;
+            resp.headers_mut().set("Accept-Ranges", "bytes")?;
+            return Ok(resp);
+        }
+        // Đoạn kéo dài quá cuối file → cắt về cuối file
+        if let Range::OffsetWithLength { offset, length } = r {
+            if offset + length > total {
+                range = Some(Range::OffsetToEnd { offset });
+            }
+        }
+    }
     let mut get = c.bucket.get(s.key);
     if let Some(r) = &range {
         get = get.range(r.clone());
@@ -167,7 +188,7 @@ pub async fn serve(c: &Ctx, s: Serve<'_>, not_found_msg: &str) -> ApiResult<Resp
             _ => (0, size.saturating_sub(1)),
         };
         h.set("Content-Range", &format!("bytes {start}-{end}/{size}"))?;
-        h.set("Content-Length", &(end + 1 - start).to_string())?;
+        h.set("Content-Length", &end.saturating_add(1).saturating_sub(start).to_string())?;
         return Ok(resp.with_status(206));
     }
     h.set("Content-Length", &size.to_string())?;
@@ -370,12 +391,20 @@ pub fn zip_stream(bucket: Bucket, entries: Vec<ZipEntry>) -> impl futures_util::
     })
 }
 
-pub fn stream_response<S>(st: S) -> ApiResult<Response>
+/// Phản hồi dạng luồng có độ dài biết trước: đi qua FixedLengthStream để Workers giữ header Content-Length
+/// (trình duyệt hiện dung lượng + tiến độ tải). Lệch số byte → luồng báo lỗi thay vì gửi file hỏng.
+pub fn stream_response<S>(st: S, length: u64) -> ApiResult<Response>
 where
     S: futures_util::Stream<Item = worker::Result<Vec<u8>>> + 'static,
 {
-    let _ = ResponseBody::Empty;
-    Ok(Response::from_stream(st)?)
+    use worker::wasm_bindgen::JsCast;
+    let resp = Response::from_stream(st)?;
+    let ResponseBody::Stream(rs) = resp.body() else { return Ok(resp) };
+    let fixed = worker::worker_sys::FixedLengthStream::new_big_int(worker::js_sys::BigInt::from(length)).map_err(worker::Error::from)?;
+    let pipe: worker::js_sys::Function =
+        worker::js_sys::Reflect::get(rs, &"pipeThrough".into()).map_err(worker::Error::from)?.unchecked_into();
+    let out = pipe.call1(rs, &fixed).map_err(worker::Error::from)?;
+    Ok(Response::from_body(ResponseBody::Stream(out.unchecked_into()))?)
 }
 
 /// Đọc một trường file trong multipart; kiểm tra dung lượng.

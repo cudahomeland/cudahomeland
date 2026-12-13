@@ -1,0 +1,12 @@
+---
+import Base from '@/layouts/Base.astro';
+import SsrHeader from '@/partials/SsrHeader.astro';
+Astro.response.status = 404;
+---
+<Base title="Không tìm thấy trang" noindex>
+  <div class="ssr">
+    <SsrHeader />
+    <h1>Không tìm thấy trang</h1>
+    <p>Đường dẫn không tồn tại hoặc đã được gỡ. <a href="/">Về bản đồ dự án</a></p>
+  </div>
+</Base>

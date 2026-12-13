@@ -1,0 +1,40 @@
+---
+import Base from '@/layouts/Base.astro';
+import SsrHeader from '@/partials/SsrHeader.astro';
+import Contact from '@/islands/Contact';
+import { apiGet, SITE_NAME } from '@/server/api';
+import type { SiteSettings } from '@/shared/types';
+
+const s = await apiGet<SiteSettings>('/site-settings');
+const c = s?.contact;
+const sameAs = Object.values(s?.social ?? {}).filter((v): v is string => typeof v === 'string' && !!v);
+const jsonLd = {
+  '@context': 'https://schema.org',
+  '@type': 'RealEstateAgent',
+  '@id': new URL('/#org', Astro.site).href,
+  name: c?.companyName || SITE_NAME,
+  url: Astro.site?.href,
+  logo: new URL('/logo.png', Astro.site).href,
+  image: new URL('/logo.png', Astro.site).href,
+  telephone: c?.hotline || undefined,
+  email: c?.email || undefined,
+  address: c?.address ? { '@type': 'PostalAddress', streetAddress: c.address, addressCountry: 'VN' } : undefined,
+  openingHours: c?.workingHours || undefined,
+  sameAs: sameAs.length ? sameAs : undefined,
+};
+Astro.response.headers.set('Cache-Control', 'public, max-age=60, s-maxage=600');
+---
+<Base title="Liên hệ" description={`Liên hệ ${c?.companyName || SITE_NAME}: hotline, email, địa chỉ văn phòng và gửi yêu cầu tư vấn dự án.`} jsonLd={jsonLd} noindex={!!Astro.url.search}>
+  <div id="ssr" class="ssr">
+    <SsrHeader />
+    <h1>Liên hệ {c?.companyName || SITE_NAME}</h1>
+    <dl class="facts">
+      {c?.hotline && <><dt>Hotline</dt><dd><a href={`tel:${c.hotline.replace(/\s/g, '')}`}>{c.hotline}</a></dd></>}
+      {c?.zalo && <><dt>Zalo</dt><dd>{c.zalo}</dd></>}
+      {c?.email && <><dt>Email</dt><dd><a href={`mailto:${c.email}`}>{c.email}</a></dd></>}
+      {c?.address && <><dt>Địa chỉ</dt><dd>{c.address}</dd></>}
+      {c?.workingHours && <><dt>Giờ làm việc</dt><dd>{c.workingHours}</dd></>}
+    </dl>
+  </div>
+  <Contact client:only="react" url={Astro.url.pathname + Astro.url.search} />
+</Base>

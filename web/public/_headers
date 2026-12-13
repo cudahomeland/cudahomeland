@@ -1,0 +1,6 @@
+/cesium/*
+  Cache-Control: public, max-age=604800
+/pdfjs/*
+  Cache-Control: public, max-age=604800
+/logo.png
+  Cache-Control: public, max-age=86400

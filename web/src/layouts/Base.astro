@@ -1,0 +1,87 @@
+---
+// Khung trang chung: thẻ meta SEO, Open Graph, Twitter, canonical, JSON-LD (schema.org) cho Google và công cụ AI.
+import 'maplibre-gl/dist/maplibre-gl.css';
+import '@/styles/globals.css';
+import { SITE_DESCRIPTION, SITE_NAME, SITE_TAGLINE } from '@/server/api';
+
+interface Props {
+  title?: string;
+  description?: string;
+  image?: string | null;
+  type?: 'website' | 'article' | 'product';
+  noindex?: boolean;
+  jsonLd?: Record<string, unknown> | Record<string, unknown>[];
+  publishedTime?: string | null;
+  modifiedTime?: string | null;
+}
+const { title, description = SITE_DESCRIPTION, image, type = 'website', noindex = false, jsonLd, publishedTime, modifiedTime } = Astro.props;
+const site = Astro.site ?? new URL(Astro.url.origin);
+const canonical = new URL(Astro.url.pathname, site).href;
+const fullTitle = title ? `${title} · ${SITE_NAME}` : `${SITE_NAME} – ${SITE_TAGLINE}`;
+const ogImage = new URL(image || '/logo.png', site).href;
+const graph = [
+  {
+    '@context': 'https://schema.org',
+    '@type': 'Organization',
+    '@id': new URL('/#org', site).href,
+    name: SITE_NAME,
+    slogan: SITE_TAGLINE,
+    url: site.href,
+    logo: new URL('/logo.png', site).href,
+  },
+  {
+    '@context': 'https://schema.org',
+    '@type': 'WebSite',
+    '@id': new URL('/#website', site).href,
+    name: SITE_NAME,
+    url: site.href,
+    inLanguage: 'vi-VN',
+    publisher: { '@id': new URL('/#org', site).href },
+  },
+  ...(Array.isArray(jsonLd) ? jsonLd : jsonLd ? [jsonLd] : []),
+];
+// Chống chèn </script> qua dữ liệu người dùng
+// Thay bằng chuỗi thoát kiểu \u003c: JSON vẫn đọc ra ký tự gốc nhưng HTML không thấy thẻ đóng </script>
+const ld = JSON.stringify(graph)
+  .replace(/</g, '\\u003c')
+  .replace(/>/g, '\\u003e')
+  .replace(/&/g, '\\u0026')
+  .replace(/\u2028/g, '\\u2028')
+  .replace(/\u2029/g, '\\u2029');
+---
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{fullTitle}</title>
+    <meta name="description" content={description} />
+    <link rel="canonical" href={canonical} />
+    <meta name="robots" content={noindex ? 'noindex, nofollow' : 'index, follow, max-image-preview:large, max-snippet:-1'} />
+    <meta name="theme-color" content="#23883f" />
+    <link rel="icon" href="/favicon.png" type="image/png" />
+    <link rel="apple-touch-icon" href="/logo.png" />
+    <link rel="alternate" type="text/plain" title="Tóm tắt cho AI (llms.txt)" href="/llms.txt" />
+    <link rel="alternate" type="application/rss+xml" title={`Tin tức ${SITE_NAME}`} href="/rss.xml" />
+    <meta property="og:site_name" content={SITE_NAME} />
+    <meta property="og:locale" content="vi_VN" />
+    <meta property="og:type" content={type === 'article' ? 'article' : 'website'} />
+    <meta property="og:title" content={fullTitle} />
+    <meta property="og:description" content={description} />
+    <meta property="og:url" content={canonical} />
+    <meta property="og:image" content={ogImage} />
+    {publishedTime && <meta property="article:published_time" content={publishedTime} />}
+    {modifiedTime && <meta property="article:modified_time" content={modifiedTime} />}
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content={fullTitle} />
+    <meta name="twitter:description" content={description} />
+    <meta name="twitter:image" content={ogImage} />
+    <meta name="geo.region" content="VN" />
+    <meta name="geo.placename" content="Việt Nam" />
+    <script type="application/ld+json" set:html={ld} />
+    <slot name="head" />
+  </head>
+  <body>
+    <slot />
+  </body>
+</html>

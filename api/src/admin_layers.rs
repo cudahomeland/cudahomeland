@@ -560,7 +560,7 @@ pub async fn publish(c: &mut Ctx, id: &str) -> ApiResult<Response> {
         return conflict("Mục này vừa được người khác đổi trạng thái. Hãy tải lại trang.");
     }
     c.audit(Some(&u.id), "layer.publish", "project", Some(&row.s("project_id")), json!({ "layerId": id, "title": row.s("title"), "visibility": row.s("visibility") })).await?;
-    json_status(&admin_layer(&load_row(c, id).await?), 201)
+    json_ok(&admin_layer(&load_row(c, id).await?))
 }
 
 pub async fn archive(c: &mut Ctx, id: &str) -> ApiResult<Response> {

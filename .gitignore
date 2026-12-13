@@ -20,6 +20,8 @@ dist/
 e2e/report/
 e2e/results/
 e2e/.auth/
+e2e/.web/
+e2e/.*.log
 test-results/
 playwright-report/
 
@@ -28,3 +30,9 @@ playwright-report/
 Thumbs.db
 .vscode/
 .idea/
+
+# Dữ liệu xuất từ Postgres (có thể chứa thông tin cá nhân)
+tools/out/
+web/public/cesium/
+web/public/pdfjs/
+web/.cloudflare/

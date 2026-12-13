@@ -1,0 +1,10 @@
+---
+import Base from '@/layouts/Base.astro';
+import AdminApp from '@/islands/AdminApp';
+Astro.response.headers.set('Cache-Control', 'no-store');
+Astro.response.headers.set('X-Robots-Tag', 'noindex, nofollow');
+---
+<Base title="Quản trị" noindex>
+  <div id="ssr" class="ssr"><p class="ssr-loading">Đang tải khu quản trị…</p></div>
+  <AdminApp client:only="react" url={Astro.url.pathname + Astro.url.search} />
+</Base>

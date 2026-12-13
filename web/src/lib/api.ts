@@ -1,0 +1,103 @@
+const BASE = process.env.NEXT_PUBLIC_API_URL || '/api/v1';
+
+export class ApiError extends Error {
+  constructor(public status: number, message: string) {
+    super(message);
+  }
+}
+
+/** Gọi API (cùng domain, kèm cookie phiên). Ném ApiError với thông báo tiếng Việt từ backend. */
+export async function api<T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(`${BASE}${path}`, {
+      method: init.method ?? 'GET',
+      credentials: 'same-origin',
+      headers: init.body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
+      body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
+    });
+  } catch {
+    throw new ApiError(0, 'Không kết nối được máy chủ API.');
+  }
+  // Có việc mới cho bộ xử lý trên trình duyệt (xử lý lại file, đổi trang PDF, công bố/khôi phục lớp ảnh) → chạy ngay
+  if (res.ok && /\/(retry|pdf-page|approve|rollback|boundary|layer-clip)$/.test(path) && typeof window !== 'undefined') {
+    window.dispatchEvent(new Event('vreg:queue-changed'));
+  }
+  if (res.status === 204) return undefined as T;
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    const msg = data?.message;
+    throw new ApiError(res.status, Array.isArray(msg) ? msg.join('; ') : msg || `Lỗi ${res.status}`);
+  }
+  return data as T;
+}
+
+/** Tải file lên (multipart). Có tiến độ % qua XMLHttpRequest. */
+/** Bản vẽ tải lên được xử lý ngay trên trình duyệt (DXF → GeoJSON, PDF → ảnh, ảnh → bản hiển thị) rồi gửi kèm. */
+const DRAWING_UPLOAD = /^\/admin\/projects\/[0-9a-f-]{36}\/files$/i;
+
+export async function upload<T>(path: string, form: FormData, onProgress?: (pct: number) => void): Promise<T> {
+  const file = form.get('file');
+  if (DRAWING_UPLOAD.test(path) && file instanceof File) {
+    const { kindOf, processFile } = await import('@/processing/process');
+    const kind = kindOf(file.name);
+    if (kind) {
+      onProgress?.(0);
+      const out = await processFile(file, kind);
+      out.forEach((v, k) => form.set(k, v));
+    }
+  } else if (file instanceof File) {
+    // Ảnh sản phẩm / tin tức / panorama / chân dung: thu nhỏ, xoay chiều, xoá EXIF ngay trên trình duyệt
+    const { prepareUpload } = await import('@/processing/uploads');
+    try {
+      await prepareUpload(path, form);
+    } catch (e) {
+      throw new ApiError(400, `Không đọc được ảnh: ${(e as Error).message}`);
+    }
+  }
+  return sendForm<T>(path, form, onProgress);
+}
+
+function sendForm<T>(path: string, form: FormData, onProgress?: (pct: number) => void): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', `${BASE}${path}`);
+    xhr.withCredentials = true;
+    xhr.upload.onprogress = (e) => { if (e.lengthComputable && onProgress) onProgress(Math.round((e.loaded / e.total) * 100)); };
+    xhr.onerror = () => reject(new ApiError(0, 'Không kết nối được máy chủ API.'));
+    xhr.onload = () => {
+      let data: { message?: string | string[] } | null = null;
+      try { data = JSON.parse(xhr.responseText); } catch { /* không phải JSON */ }
+      if (xhr.status >= 200 && xhr.status < 300) return resolve(data as T);
+      const msg = xhr.status === 413 ? 'File quá lớn so với giới hạn cho phép.' : data?.message;
+      reject(new ApiError(xhr.status, Array.isArray(msg) ? msg.join('; ') : msg || `Lỗi ${xhr.status}`));
+    };
+    xhr.send(form);
+  });
+}
+
+export const FILE_STATUS_LABEL: Record<string, string> = {
+  queued: 'Chờ xử lý', processing: 'Đang xử lý', ready: 'Sẵn sàng', failed: 'Lỗi xử lý', rejected: 'Bị từ chối', unsupported: 'Chưa hỗ trợ',
+};
+export const GEOREF_STATUS_LABEL: Record<string, string> = {
+  draft: 'Nháp', review: 'Chờ duyệt', published: 'Đang công bố', superseded: 'Phiên bản cũ',
+};
+
+export function formatBytes(n: number): string {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(0)} KB`;
+  return `${(n / 1024 / 1024).toFixed(1)} MB`;
+}
+
+export const STATUS_LABEL: Record<string, string> = {
+  draft: 'Nháp', review: 'Chờ duyệt', published: 'Đã công bố', archived: 'Lưu trữ',
+};
+export const VISIBILITY_LABEL: Record<string, string> = {
+  public: 'Công khai', private: 'Riêng tư', internal: 'Nội bộ',
+};
+export const ROLE_LABEL: Record<string, string> = {
+  SUPER_ADMIN: 'Super Admin', ADMIN: 'Quản trị', GIS_EDITOR: 'GIS Editor', SALES: 'Kinh doanh', CUSTOMER: 'Khách hàng',
+};
+export const NEWS_STATUS_LABEL: Record<string, string> = {
+  draft: 'Nháp', published: 'Đã đăng', archived: 'Đã xoá (lưu trữ)',
+};

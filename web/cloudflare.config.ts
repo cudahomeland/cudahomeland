@@ -1,0 +1,21 @@
+// Cấu hình Cloudflare cho website (Astro SSR trên Workers + Static Assets).
+// Entrypoint và thư mục tài nguyên tĩnh do @astrojs/cloudflare tự điền.
+// /api/v1/* được chuyển tới Worker API Rust ("vreg-api") qua Service Binding → cùng tên miền, cookie first-party.
+import { bindings, defineConfig } from '@cloudflare/config';
+
+// `astro dev`: gọi thẳng API đang chạy bằng `wrangler dev` (cloudflare/api/dev.cmd) ở cổng 8787
+const isDev = process.argv.includes('dev');
+
+export default defineConfig({
+  worker: {
+    name: 'vreg-web',
+    compatibilityDate: '2026-11-01',
+    compatibilityFlags: ['nodejs_compat'],
+    observability: { enabled: true },
+    env: {
+      API: bindings.worker({ worker: 'vreg-api' }),
+      SITE_NAME: bindings.text('CUDA Home Land'),
+      ...(isDev ? { API_DEV_URL: bindings.text(process.env.API_DEV_URL || 'http://localhost:8787') } : {}),
+    },
+  },
+});

@@ -1,0 +1,84 @@
+// Chuyển MỘT TRANG bản vẽ PDF thành ảnh PNG nền trắng (300 dpi, giới hạn cạnh dài) + ảnh nhỏ từng trang – chạy bằng pdf.js
+// ngay trên trình duyệt (pdf.js tự chạy trong Web Worker riêng; không thực thi mã nhúng trong PDF).
+import * as pdfjs from 'pdfjs-dist';
+import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+import { ctx2d, encode, makeCanvas } from './raster';
+
+pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
+
+const TARGET_DPI = 300;
+const MAX_SIDE = 8000;
+/** Trình duyệt giới hạn diện tích canvas (Chrome ~268 MP, Safari ~16 MP trên iOS) → để an toàn */
+const MAX_PIXELS = 64_000_000;
+const THUMB_SIDE = 360;
+export const MAX_PDF_THUMBS = 200;
+
+export interface PdfRender {
+  png: Blob;
+  pages: number;
+  page: number;
+  pageWidthPt: number;
+  pageHeightPt: number;
+  dpi: number;
+  thumbs: Blob[];
+}
+
+export async function pdfToPng(data: ArrayBuffer, opts: { page?: number; thumbs?: boolean; onProgress?: (msg: string) => void } = {}): Promise<PdfRender> {
+  const task = pdfjs.getDocument({
+    data: new Uint8Array(data),
+    enableXfa: false,
+    stopAtErrors: false,
+    verbosity: 0,
+    standardFontDataUrl: '/pdfjs/standard_fonts/',
+    cMapUrl: '/pdfjs/cmaps/',
+    cMapPacked: true,
+  });
+  let doc: pdfjs.PDFDocumentProxy;
+  try {
+    doc = await task.promise;
+  } catch (e) {
+    const why = /password/i.test(String((e as Error)?.message ?? e)) ? 'file có đặt mật khẩu' : 'file hỏng hoặc không phải bản vẽ PDF hợp lệ';
+    throw new Error(`Không đọc được file PDF (${why}). Thử xuất lại PDF từ phần mềm vẽ rồi tải lên.`);
+  }
+  try {
+    const pageNo = Math.max(1, Math.floor(opts.page ?? 1));
+    if (pageNo > doc.numPages) throw new Error(`Trang ${pageNo} không có trong file PDF (file có ${doc.numPages} trang)`);
+
+    async function render(n: number, maxSide: number, dpi: number, type: 'image/png' | 'image/jpeg') {
+      const page = await doc.getPage(n);
+      const base = page.getViewport({ scale: 1 });
+      if (!(base.width > 0 && base.height > 0)) throw new Error('Không đọc được kích thước trang PDF');
+      let scale = dpi / 72;
+      scale = Math.min(scale, maxSide / Math.max(base.width, base.height));
+      scale = Math.min(scale, Math.sqrt(MAX_PIXELS / (base.width * base.height)));
+      const viewport = page.getViewport({ scale });
+      const w = Math.max(1, Math.floor(viewport.width));
+      const h = Math.max(1, Math.floor(viewport.height));
+      const canvas = makeCanvas(w, h);
+      const ctx = ctx2d(canvas);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, w, h);
+      await page.render({ canvas: canvas as HTMLCanvasElement, canvasContext: ctx as CanvasRenderingContext2D, viewport, background: 'rgb(255,255,255)' }).promise;
+      const blob = await encode(canvas, type, type === 'image/jpeg' ? 0.8 : undefined);
+      page.cleanup();
+      return { blob, base, scale };
+    }
+
+    opts.onProgress?.(`Đang dựng trang ${pageNo}…`);
+    const main = await render(pageNo, MAX_SIDE, TARGET_DPI, 'image/png');
+    const thumbs: Blob[] = [];
+    if (opts.thumbs) {
+      const n = Math.min(doc.numPages, MAX_PDF_THUMBS);
+      for (let i = 1; i <= n; i++) {
+        if (n > 3) opts.onProgress?.(`Ảnh nhỏ trang ${i}/${n}…`);
+        thumbs.push((await render(i, THUMB_SIDE, 72, 'image/jpeg')).blob);
+      }
+    }
+    return {
+      png: main.blob, pages: doc.numPages, page: pageNo, pageWidthPt: Math.round(main.base.width), pageHeightPt: Math.round(main.base.height),
+      dpi: Math.round(main.scale * 72), thumbs,
+    };
+  } finally {
+    await task.destroy();
+  }
+}

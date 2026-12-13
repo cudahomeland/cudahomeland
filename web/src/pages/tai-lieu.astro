@@ -1,0 +1,41 @@
+---
+import Base from '@/layouts/Base.astro';
+import SsrHeader from '@/partials/SsrHeader.astro';
+import Documents from '@/islands/Documents';
+import { apiGet, clip, fmtDate } from '@/server/api';
+import { DOCUMENT_CATEGORIES, type DocumentSummary, type Page } from '@/shared/types';
+
+const data = await apiGet<Page<DocumentSummary>>('/documents?limit=50');
+const items = data?.items ?? [];
+const jsonLd = {
+  '@context': 'https://schema.org',
+  '@type': 'CollectionPage',
+  name: 'Kho tài liệu dự án',
+  inLanguage: 'vi-VN',
+  hasPart: items.map((d) => ({
+    '@type': 'DigitalDocument',
+    name: d.title,
+    description: clip(d.description, 200) || undefined,
+    encodingFormat: d.fileExt ?? undefined,
+    url: d.fileUrl ? new URL(d.fileUrl, Astro.site).href : undefined,
+    dateModified: d.updatedAt,
+  })),
+};
+Astro.response.headers.set('Cache-Control', 'public, max-age=60, s-maxage=300');
+---
+<Base title="Kho tài liệu" description="Tải sơ đồ, bản vẽ, hợp đồng, biểu mẫu và văn bản các dự án của CUDA Home Land." jsonLd={jsonLd} noindex={!!Astro.url.search}>
+  <div id="ssr" class="ssr">
+    <SsrHeader />
+    <h1>Kho tài liệu</h1>
+    <ul class="cards">
+      {items.map((d) => (
+        <li>
+          <h2>{d.fileUrl ? <a href={d.fileUrl}>{d.title}</a> : d.title}</h2>
+          <p>{DOCUMENT_CATEGORIES[d.category]}{d.projects.length > 0 && ` · ${d.projects.map((p) => p.name).join(', ')}`} · {fmtDate(d.publishedAt)}</p>
+          {d.description && <p>{clip(d.description, 220)}</p>}
+        </li>
+      ))}
+    </ul>
+  </div>
+  <Documents client:only="react" url={Astro.url.pathname + Astro.url.search} />
+</Base>

@@ -1,0 +1,9 @@
+{
+  "name": "vreg-cloudflare-tools",
+  "private": true,
+  "type": "module",
+  "description": "Công cụ: tạo tài khoản quản trị, chuyển dữ liệu Postgres → D1/R2",
+  "dependencies": {
+    "pg": "^8.13.0"
+  }
+}

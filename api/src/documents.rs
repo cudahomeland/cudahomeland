@@ -252,7 +252,7 @@ pub async fn bundle(c: &mut Ctx, id: &str) -> ApiResult<Response> {
         if t.is_empty() { "tai-lieu".into() } else { t }
     };
     let size = storage::zip_size(&entries);
-    let mut resp = storage::stream_response(storage::zip_stream(c.bucket.clone(), entries))?;
+    let mut resp = storage::stream_response(storage::zip_stream(c.bucket.clone(), entries), size)?;
     let h = resp.headers_mut();
     h.set("Content-Type", "application/zip")?;
     h.set("Content-Length", &size.to_string())?;
