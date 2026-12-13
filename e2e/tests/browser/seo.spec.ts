@@ -45,11 +45,17 @@ test.describe('SSR (không cần JavaScript)', () => {
     const html = await r!.text();
     await expect(page.locator('h1')).toContainText('Tin SEO');
     await expect(page.locator('article')).toContainText('cho công cụ tìm kiếm');
-    // </script> trong dữ liệu không được kết thúc sớm khối JSON-LD
-    expect(html, 'JSON-LD phải escape "<" thành \\u003c').not.toContain('</script><script>window.__pwned=1');
+    // </script> trong dữ liệu không được đóng sớm khối JSON-LD: không có thẻ <script> nào do dữ liệu tạo ra
+    // (chuỗi đó vẫn được phép xuất hiện trong giá trị thuộc tính có nháy, vd og:title – ở đó '<' không mở thẻ)
+    const injected = await page.locator('script').evaluateAll((els) => els.filter((e) => (e.textContent ?? '').includes('__pwned') && e.getAttribute('type') !== 'application/ld+json').length);
+    expect(injected, 'dữ liệu người dùng tạo ra thẻ <script> thực thi được').toBe(0);
+    const blocks = [...html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)].map((m) => m[1]);
+    expect(blocks.length).toBeGreaterThan(0);
+    for (const b of blocks) expect(b, 'JSON-LD phải escape "<"').not.toContain('<');
     const ld = (await jsonLd(html)).flat(2);
     const article = ld.find((x: { '@type': string }) => x['@type'] === 'NewsArticle');
-    expect(article?.headline).toContain('Tin SEO');
+    // escape xong JSON vẫn đọc ra đúng tiêu đề gốc (kể cả "</script>")
+    expect(article?.headline).toBe(news.title.slice(0, 110));
     expect(article?.datePublished).toBeTruthy();
   });
 
@@ -80,6 +86,14 @@ test.describe('SSR (không cần JavaScript)', () => {
     await page.goto('/tin-tuc');
     await expect(page.locator(`a[href="/tin-tuc/${news.slug}"]`).first()).toBeVisible();
   });
+});
+
+test('bật JavaScript: tiêu đề chứa mã không được thực thi (XSS)', async ({ page }) => {
+  await page.goto(`/tin-tuc/${news.slug}`);
+  await page.waitForLoadState('load');
+  expect(await page.evaluate(() => (window as unknown as { __pwned?: number }).__pwned)).toBeUndefined();
+  // React island hiển thị tiêu đề dạng chữ, không dịch thành HTML
+  await expect(page.getByText('</script>', { exact: false }).first()).toBeVisible();
 });
 
 test.describe('Tệp cho máy đọc', () => {
