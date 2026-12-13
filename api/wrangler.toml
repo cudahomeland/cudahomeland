@@ -23,7 +23,7 @@ CORS_ORIGIN = ""
 binding = "DB"
 database_name = "vreg"
 # Thay bằng id thật sau khi chạy: npx wrangler d1 create vreg
-database_id = "00000000-0000-0000-0000-000000000000"
+database_id = "b950879d-7e27-47ba-a2da-482d2ce6f121"
 migrations_dir = "migrations"
 
 [[r2_buckets]]

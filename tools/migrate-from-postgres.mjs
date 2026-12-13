@@ -266,6 +266,8 @@ function* walk(dir) {
     const p = join(dir, e.name);
     if (e.isDirectory()) {
       if (e.name === 'pyramid') continue; // cache cũ của server, không cần trên Workers
+      // Tile cũ chỉ là cache từng ô đã xem, khoá vùng cắt khác bản mới → bỏ qua (khu quản trị tự dựng lại bộ tile đầy đủ)
+      if (e.name.startsWith('tiles-') && !flag('with-tile-cache')) continue;
       yield* walk(p);
     } else if (e.isFile()) yield p;
   }
