@@ -12,6 +12,8 @@ export default defineConfig({
     compatibilityDate: '2026-11-01',
     compatibilityFlags: ['nodejs_compat'],
     observability: { enabled: true },
+    // Tên miền riêng: bật khi zone cudahomeland.vn đã active (đổi nameserver sang Cloudflare)
+    // domains: ["cudahomeland.vn", "www.cudahomeland.vn"],
     env: {
       API: bindings.worker({ worker: 'vreg-api' }),
       SITE_NAME: bindings.text('CUDA Home Land'),

@@ -4,7 +4,7 @@ import maplibregl, { GeoJSONSource, Map as MlMap, Marker } from 'maplibre-gl';
 import { useEffect, useRef, useState } from 'react';
 import type { AdminMapLayer, BBox, GeoJsonGeometry } from '@/shared/types';
 import { bboxToParam, layerSpecs, saleStatusColorExpr, sortForRender, sourceIdOf, sourceSpec } from '@/shared/map-core';
-import { baseStyle, Basemap, LABEL_FONT } from '@/lib/imagery';
+import { applyBasemap, baseStyle, Basemap, LABEL_FONT } from '@/lib/imagery';
 import { geometryBBox } from '@/lib/property';
 
 const API = process.env.NEXT_PUBLIC_API_URL || '/api/v1';
@@ -129,8 +129,7 @@ export default function PropertyAdminMap(p: Props) {
   useEffect(() => {
     const m = map.current;
     if (!m || !ready) return;
-    m.setLayoutProperty('base-satellite', 'visibility', basemap === 'satellite' ? 'visible' : 'none');
-    m.setLayoutProperty('base-streets', 'visibility', basemap === 'streets' ? 'visible' : 'none');
+    applyBasemap(m, basemap);
   }, [basemap, ready]);
 
   // Ranh giới + bay tới vùng ban đầu

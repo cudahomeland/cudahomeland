@@ -19,6 +19,12 @@ const CSP = [
 ].join('; ');
 
 export const onRequest = defineMiddleware(async (ctx, next) => {
+  // www.cudahomeland.vn → cudahomeland.vn (một địa chỉ chuẩn cho SEO)
+  if (ctx.url.hostname.startsWith("www.")) {
+    const u = new URL(ctx.url);
+    u.hostname = u.hostname.slice(4);
+    return Response.redirect(u.toString(), 301);
+  }
   const res = await next();
   // API (Worker Rust) tự đặt header của nó
   if (ctx.url.pathname.startsWith('/api/')) return res;

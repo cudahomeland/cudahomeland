@@ -578,7 +578,7 @@ pub async fn tile_queue(c: &mut Ctx) -> ApiResult<Response> {
             "layerId": r.s("id"), "projectId": r.s("project_id"), "fileId": r.s("file_id"), "fileType": r.s("file_type"),
             "coordinates": r.j("source_config", json!({}))["coordinates"], "clipKey": clip,
             "width": m["width"], "height": m["height"],
-            "imageUrl": format!("/api/v1/admin/files/{}/{}", r.s("file_id"), if r.s("file_type") == "pdf" { "rendered" } else { "preview" }),
+            "imageUrl": format!("/api/v1/admin/files/{}/rendered", r.s("file_id")),
         }));
         if out.len() >= 5 {
             break;

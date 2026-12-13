@@ -6,7 +6,9 @@ import { ctx2d, decodeScaled, encode, imageSize, makeCanvas } from './raster';
 const R = 6378137;
 const WORLD = 2 * Math.PI * R;
 const MAX_TILES = 8000;
-const MAX_DECODE_SIDE = 8192;
+// Giải mã ảnh gốc tới 16384 px (đủ mịn cho zoom 19–20); máy thiếu bộ nhớ thì lùi về 8192 px
+const MAX_DECODE_SIDE = 16384;
+const FALLBACK_DECODE_SIDE = 8192;
 const BATCH_TILES = 250;
 const BATCH_BYTES = 25 * 1024 * 1024;
 
@@ -58,7 +60,7 @@ export async function buildLayerTiles(job: TileJob, onProgress?: (msg: string) =
   const size = await imageSize(blob);
   const W = job.width || size.width;
   const H = job.height || size.height;
-  const base = await decodeScaled(blob, MAX_DECODE_SIDE, size);
+  const base = await decodeScaled(blob, MAX_DECODE_SIDE, size).catch(() => decodeScaled(blob, FALLBACK_DECODE_SIDE, size));
   const s0 = base.width / W; // pixel ảnh đã giải mã / pixel ảnh gốc
 
   // pixel gốc → mét Mercator
