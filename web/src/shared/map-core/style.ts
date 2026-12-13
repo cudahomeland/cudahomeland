@@ -104,7 +104,7 @@ export function layerSpecs(layer: MapLayerConfig, visible = layer.isVisible): Sp
     return [{
       id: `lyr-${layer.id}-raster`, type: 'raster', source: sourceIdOf(layer.id),
       layout: { visibility: visible ? 'visible' : 'none' },
-      paint: { 'raster-opacity': layer.opacity },
+      paint: { 'raster-opacity': layer.opacity, 'raster-fade-duration': 120 },
     }];
   }
   return vectorParts(layer, visible);

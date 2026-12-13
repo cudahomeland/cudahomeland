@@ -15,7 +15,7 @@ import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync, existsSync } from 'node:fs';
 import { dirname, extname, join, relative, resolve, sep } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -150,7 +150,8 @@ async function exportSql() {
       warnings.push(`${table}.${c}: không có ở Postgres → NULL`);
       return `NULL AS "${c}"`;
     });
-    const order = have.has('created_at') ? ' ORDER BY t.created_at' : '';
+    // Thứ tự phải duy nhất (thêm id) – nếu không, LIMIT/OFFSET bỏ sót/lặp dòng có cùng created_at
+    const order = have.has('id') ? (have.has('created_at') ? ' ORDER BY t.created_at, t.id' : ' ORDER BY t.id') : (have.has('created_at') ? ' ORDER BY t.created_at' : '');
     const cursorSql = `SELECT ${select.join(', ')} FROM ${table} t${order}`;
     let offset = 0, n = 0;
     for (;;) {
@@ -160,7 +161,7 @@ async function exportSql() {
         if (table === 'projects') {
           r.boundary_hash = r.boundary_geojson ? createHash('sha256').update(r.boundary_geojson).digest('hex').slice(0, 12) : null;
         }
-        buf += `INSERT OR REPLACE INTO ${table} (${d1.join(', ')}) VALUES (${d1.map((c) => lit(r[c])).join(', ')});\n`;
+        buf += insertSql(table, d1, r);
         if (buf.length > 4_000_000) flush();
       }
       n += rows.length;
@@ -176,9 +177,33 @@ async function exportSql() {
   console.log(`Xong: ${total} dòng → ${fileNo} file trong ${OUT}`);
 }
 
+// D1 giới hạn mỗi câu SQL 100 KB. Hàng có giá trị chữ rất dài (hình học GeoJSON lớn) → chèn với chuỗi rỗng
+// rồi nối dần bằng UPDATE … SET col = col || '…' (mỗi câu < 90 KB).
+const STMT_MAX = 90_000;
+const PIECE = 60_000;
+const NL = String.fromCharCode(10);
+function insertSql(table, cols, r) {
+  const vals = cols.map((c) => lit(r[c]));
+  const stmt = (vs) => `INSERT OR REPLACE INTO ${table} (${cols.join(', ')}) VALUES (${vs.join(', ')});${NL}`;
+  const sql = stmt(vals);
+  if (sql.length <= STMT_MAX || !cols.includes('id')) return sql;
+  const big = cols.filter((c, i) => r[c] !== null && typeof r[c] === 'object' && !(r[c] instanceof Date) && !Buffer.isBuffer(r[c]) ? vals[i].length > 10_000 : typeof r[c] === 'string' && vals[i].length > 10_000);
+  let out = stmt(cols.map((c, i) => (big.includes(c) ? "''" : vals[i])));
+  for (const c of big) {
+    const v = typeof r[c] === 'string' ? r[c] : JSON.stringify(r[c]);
+    for (let i = 0; i < v.length; i += PIECE) {
+      out += `UPDATE ${table} SET ${c} = ${c} || ${lit(v.slice(i, i + PIECE))} WHERE id = ${lit(r.id)};${NL}`;
+    }
+  }
+  return out;
+}
+
 function run(cmdName, cmdArgs, cwd) {
   return new Promise((ok, fail) => {
-    execFile(cmdName, cmdArgs, { cwd, shell: process.platform === 'win32', maxBuffer: 64 * 1024 * 1024 }, (err, stdout, stderr) => {
+    // Windows cần shell để chạy npx.cmd → tự đặt nháy cho đối số có dấu cách (đường dẫn kiểu "Web cuda homeland")
+    const win = process.platform === 'win32';
+    const quoted = win ? cmdArgs.map((a) => (/[ "&|<>^()]/.test(a) ? `"${a.replace(/"/g, '""')}"` : a)) : cmdArgs;
+    execFile(cmdName, quoted, { cwd, shell: win, maxBuffer: 64 * 1024 * 1024 }, (err, stdout, stderr) => {
       if (err) fail(new Error(`${stderr || stdout || err.message}`.slice(-2000)));
       else ok(stdout);
     });
@@ -191,10 +216,36 @@ function where() {
   return { mode, env: envName ? ['--env', envName] : [], db: envName === 'dev' ? 'vreg-dev' : 'vreg' };
 }
 
+/** File SQLite của D1 local mà `wrangler dev` dùng (api/.wrangler/state/v3/d1/...). */
+function localD1File() {
+  const dir = join(API_DIR, '.wrangler', 'state', 'v3', 'd1', 'miniflare-D1DatabaseObject');
+  const found = existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith('.sqlite') && f !== 'metadata.sqlite') : [];
+  if (found.length !== 1) {
+    throw new Error(`Cần đúng 1 CSDL D1 local trong ${dir} (thấy ${found.length}). Chạy "npx wrangler d1 migrations apply vreg --local" trước.`);
+  }
+  return join(dir, found[0]);
+}
+
 async function importD1() {
   const { mode, env, db } = where();
   const files = readdirSync(OUT).filter((f) => /^data-\d+\.sql$/.test(f)).sort();
   if (!files.length) throw new Error(`Không có file data-*.sql trong ${OUT} – hãy chạy "export" trước`);
+  if (mode === '--local' && !env.length) {
+    // Local: ghi thẳng vào file SQLite trong một giao dịch – vài chục giây thay vì hàng giờ qua `wrangler d1 execute`.
+    // Hãy tắt `wrangler dev` trước khi chạy.
+    const { DatabaseSync } = await import('node:sqlite');
+    const sqlite = new DatabaseSync(localD1File());
+    sqlite.exec('PRAGMA foreign_keys = OFF; PRAGMA synchronous = OFF; BEGIN');
+    for (const f of files) {
+      process.stdout.write(`\rNạp ${f}…`);
+      sqlite.exec(readFileSync(join(OUT, f), 'utf8').replace(/^PRAGMA defer_foreign_keys = on;/m, ''));
+    }
+    sqlite.exec('COMMIT');
+    const bad = sqlite.prepare('PRAGMA foreign_key_check').all();
+    sqlite.close();
+    console.log(`\nXong ${files.length} file. Lỗi khoá ngoại: ${bad.length}`);
+    return;
+  }
   for (const f of files) {
     process.stdout.write(`Nạp ${f}… `);
     await run('npx', ['wrangler', 'd1', 'execute', db, mode, '--yes', '--file', join(OUT, f), ...env], API_DIR);
@@ -230,6 +281,36 @@ async function uploadR2() {
   console.log(`${files.length} file → R2 ${bucket} (${mode})`);
   let done = 0, failed = 0;
   const queue = [...files];
+  if (mode === '--local') {
+    // Local: ghi qua binding R2 của Miniflare (cùng thư mục .wrangler/state mà `wrangler dev` dùng) – nhanh hơn
+    // gọi `wrangler r2 object put` cho từng file. Hãy tắt `wrangler dev` trước khi chạy.
+    const req = createRequire(join(HERE, '..', 'web', 'package.json'));
+    const { getPlatformProxy } = await import(pathToFileURL(req.resolve('wrangler')).href);
+    const { env: bindings, dispose } = await getPlatformProxy({
+      configPath: join(API_DIR, 'wrangler.toml'), environment: opt('env'), remoteBindings: false,
+      persist: { path: join(API_DIR, '.wrangler', 'state', 'v3') }, // cùng chỗ với `wrangler dev` trong api/
+    });
+    try {
+      await Promise.all(Array.from({ length: conc }, async () => {
+        for (let p = queue.shift(); p; p = queue.shift()) {
+          const key = relative(root, p).split(sep).join('/');
+          const type = MIME[extname(p).toLowerCase()] ?? 'application/octet-stream';
+          try {
+            await bindings.FILES.put(key, readFileSync(p), { httpMetadata: { contentType: type } });
+          } catch (e) {
+            failed += 1;
+            console.error(`\n  ! ${key}: ${e.message}`);
+          }
+          done += 1;
+          if (done % 100 === 0 || done === files.length) process.stdout.write(`\r  ${done}/${files.length}`);
+        }
+      }));
+    } finally {
+      await dispose();
+    }
+    console.log(`\nXong: ${done - failed} file, lỗi ${failed}`);
+    return;
+  }
   await Promise.all(Array.from({ length: conc }, async () => {
     for (let p = queue.shift(); p; p = queue.shift()) {
       const key = relative(root, p).split(sep).join('/');

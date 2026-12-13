@@ -116,6 +116,7 @@ async fn route(c: &mut Ctx, m: &str, s: &[&str]) -> ApiResult<Response> {
         ("GET", ["layers", id, "vt", z, x, y]) => projects::vector_tile(c, id, z, x, y).await,
         ("GET", ["layers", id, "image"]) => files::layer_image(c, id).await,
         ("GET", ["layers", id, "tiles", z, x, y]) => files::layer_tile(c, id, z, x, y).await,
+        ("GET", ["layers", id, "access"]) => files::layer_access(c, id).await,
         ("GET", ["analysis", "radius"]) => analysis::radius(c).await,
         ("GET", ["analysis", "compare"]) => analysis::compare(c).await,
         ("GET", ["site-settings"]) => settings::get_public(c).await,

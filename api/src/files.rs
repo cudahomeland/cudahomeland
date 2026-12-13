@@ -521,12 +521,28 @@ pub async fn layer_tile(c: &mut Ctx, layer_id: &str, z: &str, x: &str, y: &str) 
     let Some((z, x, y)) = crate::mvt::parse_tile(z, x, y) else { return not_found("Không tìm thấy ảnh") };
     let r = layer_image_row(c, layer_id).await?;
     let key = tile_key(&r.s("storage_key"), layer_id, &clip_key(&r), z, x, y);
-    let cache = if r.b("is_public") { "public, max-age=86400" } else { "private, no-store" };
-    match storage::exists(&c.bucket, &key).await? {
-        Some(_) => storage::serve(c, Serve { key: &key, mime: "image/webp", cache, download_name: None, inline: false }, "Không tìm thấy ảnh").await,
-        None => with_headers(Response::empty()?.with_status(204), &[("Cache-Control", cache), ("X-Content-Type-Options", "nosniff")]),
+    let public = r.b("is_public");
+    // URL tile có ?v=<khoá vùng cắt> → nội dung cố định: trình duyệt giữ 7 ngày, biên Cloudflare (proxy website) giữ lâu hơn
+    let cache = if public { TILE_CACHE } else { "private, no-store" };
+    // Một lượt GET R2 (không HEAD trước) – mỗi ô bản đồ cần nhanh nhất có thể
+    if let Some(obj) = c.bucket.get(&key).execute().await? {
+        if let Some(body) = obj.body() {
+            let etag = obj.http_etag();
+            let size = obj.size().to_string();
+            let resp = Response::from_body(body.response_body()?)?;
+            return with_headers(resp, &[
+                ("Content-Type", "image/webp"), ("Content-Length", &size), ("Cache-Control", cache),
+                ("ETag", &etag), ("X-Content-Type-Options", "nosniff"),
+            ]);
+        }
     }
+    // Ô trống: chỉ cache lâu khi bộ tile đã dựng xong (đang dựng → ô có thể sắp có ảnh)
+    let done = storage::exists(&c.bucket, &tiles_done_key(&r.s("storage_key"), layer_id, &clip_key(&r))).await?.is_some();
+    let empty_cache = if !public { "private, no-store" } else if done { TILE_CACHE } else { "public, max-age=30" };
+    with_headers(Response::empty()?.with_status(204), &[("Cache-Control", empty_cache), ("X-Content-Type-Options", "nosniff")])
 }
+
+const TILE_CACHE: &str = "public, max-age=604800, stale-while-revalidate=86400";
 
 
 fn tiles_done_key(storage_key: &str, layer_id: &str, clip: &str) -> String {
@@ -632,4 +648,17 @@ pub async fn upload_tiles(c: &mut Ctx, layer_id: &str) -> ApiResult<Response> {
         }
     }
     json_ok(&json!({ "stored": n, "clipKey": clip }))
+}
+
+/// Lớp ảnh còn công khai không (dùng cho proxy website trước khi trả tile đã cache ở biên):
+/// 204 = công khai, 404 = không còn công khai/không tồn tại. Không xét phiên đăng nhập.
+pub async fn layer_access(c: &mut Ctx, layer_id: &str) -> ApiResult<Response> {
+    if !is_uuid(layer_id) {
+        return not_found("Không tìm thấy ảnh");
+    }
+    let public = first(&c.db, LAYER_IMAGE_SQL, &p![layer_id]).await?.map(|r| r.b("is_public") && r.s("status") == "ready").unwrap_or(false);
+    if !public {
+        return not_found("Không tìm thấy ảnh");
+    }
+    with_headers(Response::empty()?.with_status(204), &[("Cache-Control", "no-store")])
 }

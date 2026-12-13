@@ -250,6 +250,9 @@ export default function MapView(props: MapViewProps) {
       style: baseStyle(propsRef.current.basemap),
       ...(window.matchMedia(PHONE_QUERY).matches ? PHONE_VIEW : { bounds: HOME_BOUNDS }),
       attributionControl: { compact: true },
+      // Phóng to/kéo mượt: giữ nhiều ô ảnh trong bộ nhớ, tải luôn ô ở các mức zoom đi qua (đã có cache biên Cloudflare)
+      maxTileCacheSize: 2048,
+      cancelPendingTileRequestsWhileZooming: false,
     });
     mapRef.current = m;
     m.addControl(new maplibregl.NavigationControl({ showCompass: propsRef.current.showCompass !== false }), 'top-right');

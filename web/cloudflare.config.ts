@@ -16,6 +16,8 @@ export default defineConfig({
       API: bindings.worker({ worker: 'vreg-api' }),
       SITE_NAME: bindings.text('CUDA Home Land'),
       ...(isDev ? { API_DEV_URL: bindings.text(process.env.API_DEV_URL || 'http://localhost:8787') } : {}),
+      // Giây nhớ kết quả "lớp ảnh còn công khai" ở biên trước khi trả tile đã cache (0 = luôn kiểm tra – dùng cho e2e)
+      LAYER_ACCESS_TTL: bindings.text(process.env.LAYER_ACCESS_TTL || '60'),
     },
   },
 });
