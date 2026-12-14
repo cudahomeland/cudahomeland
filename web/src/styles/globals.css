@@ -370,12 +370,16 @@ input[type=color] { padding: 2px; height: 38px; }
 @media (max-width: 520px) { .map-tools { top: 52px; left: 12px; right: auto; } }
 /* Điện thoại có bottom sheet: nút Thu gọn đã ẩn → đưa Quy hoạch/Phân tích lên sát mép trên */
 @media (max-width: 520px) { .main.has-sheet .map-tools { top: 10px; } }
-/* Điện thoại: nút ở bên trái → bảng Quy hoạch mở sang phải, không tràn khỏi mép trái màn hình */
-@media (max-width: 520px) { .planning-panel { left: 0; right: auto; width: min(290px, calc(100vw - 24px)); max-height: min(55vh, 420px); } }
 .map-tool { padding: 7px 12px; border: 0; border-radius: 6px; background: #fff; color: #111; box-shadow: 0 1px 4px rgba(0,0,0,.3); cursor: pointer; font-weight: 600; font-size: 13px; white-space: nowrap; }
 .map-tool[aria-pressed='true'] { background: var(--accent); color: #fff; }
 .planning-menu { position: relative; }
 .planning-panel { position: absolute; top: calc(100% + 6px); right: 0; width: 290px; max-height: min(70vh, 520px); overflow-y: auto; background: #fff; color: #111; border-radius: 10px; box-shadow: 0 4px 18px rgba(0,0,0,.3); padding: 8px 10px 10px; font-size: 13px; }
+/* Điện thoại: nút ở bên trái → bảng Quy hoạch mở sang phải, không tràn khỏi mép trái màn hình (đặt SAU luật gốc) */
+@media (max-width: 520px) {
+  .planning-panel { left: 0; right: auto; width: min(290px, calc(100vw - 24px)); max-height: min(55vh, 420px); }
+  /* Có bottom sheet: chỉ cao tới mép trên sheet (56 = topbar, 64 ≈ nút + khoảng hở) */
+  .main.has-sheet .planning-panel { max-height: max(140px, calc(100dvh - 56px - min(var(--sheet-h), calc((100dvh - 56px) / 2)) - 64px)); }
+}
 .planning-panel-head { display: flex; justify-content: space-between; align-items: center; padding: 2px 2px 6px; border-bottom: 1px solid var(--border); }
 .planning-panel h4 { margin: 10px 2px 4px; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: #64748b; }
 .planning-layer { padding: 2px 0; }
