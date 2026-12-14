@@ -245,6 +245,17 @@ for (const width of [360, 375, 390]) {
       expect(bar.right).toBeLessThanOrEqual(width);
       // Nếu nội dung thanh đầu trang dài hơn màn hình thì phải tự cuộn bên trong
       if (bar.sw > bar.cw) expect(['auto', 'scroll']).toContain(bar.overflowX);
+      // Nút Quy hoạch/Phân tích sát mép trên bản đồ: không đè thanh đầu trang, không đè nút zoom bên phải
+      await expect(page.locator('.maplibregl-ctrl-zoom-in')).toBeVisible({ timeout: 30_000 });
+      const r = await page.evaluate(() => {
+        const rect = (q: string) => { const b = document.querySelector(q)!.getBoundingClientRect(); return { l: b.left, r: b.right, t: b.top, b: b.bottom }; };
+        return { tools: rect('.map-tools'), map: rect('.map-wrap'), top: rect('header.topbar'), zoom: rect('.maplibregl-ctrl-top-right') };
+      });
+      const overlap = (a: typeof r.tools, b: typeof r.tools) => a.l < b.r && b.l < a.r && a.t < b.b && b.t < a.b;
+      expect(r.tools.t).toBeGreaterThanOrEqual(r.top.b);
+      expect(r.tools.t - r.map.t).toBeLessThanOrEqual(12);
+      expect(overlap(r.tools, r.zoom), `.map-tools đè nút zoom ${JSON.stringify(r)}`).toBe(false);
+      expect(r.tools.r).toBeLessThanOrEqual(width);
       {
         // Từ 360px: mọi liên kết trên thanh đầu trang hiện đủ, không phải cuộn
         const links = await page.locator('header.topbar > a').evaluateAll((as) => as
@@ -266,5 +277,7 @@ test.describe('Máy tính', () => {
     await expect(page.locator('.sheet-handle')).toHaveCount(0);
     await expect(page.locator('.main')).not.toHaveClass(/has-sheet/);
     expect(await page.locator('.main').evaluate((m) => m.style.getPropertyValue('--sheet-h'))).toBe('');
+    // Nút Quy hoạch/Phân tích giữ vị trí cũ trên máy tính (top 12px, cách phải 52px)
+    expect(await page.locator('.map-tools').evaluate((e) => { const s = getComputedStyle(e); return [s.top, s.right]; })).toEqual(['12px', '52px']);
   });
 });
