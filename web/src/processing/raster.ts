@@ -17,8 +17,14 @@ export function makeCanvas(w: number, h: number): Canvas2D {
   return c;
 }
 
+/**
+ * Canvas lớn (> 4 MP) vẽ bằng CPU (willReadFrequently): canvas GPU 8000 px trên máy card đồ hoạ yếu làm
+ * convertToBlob lỗi "Readback of the source image has failed" khi lưu ảnh trang PDF.
+ */
+const CPU_CANVAS_PIXELS = 4_000_000;
+
 export function ctx2d(c: Canvas2D) {
-  const ctx = c.getContext('2d', { alpha: true }) as CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null;
+  const ctx = c.getContext('2d', { alpha: true, willReadFrequently: c.width * c.height > CPU_CANVAS_PIXELS }) as CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null;
   if (!ctx) throw new Error('Trình duyệt không hỗ trợ vẽ ảnh (canvas 2D)');
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';

@@ -93,8 +93,21 @@ export async function pdfToPng(data: ArrayBuffer, opts: { page?: number; thumbs?
       return { blob, base, scale, canvas };
     }
 
-    opts.onProgress?.(`Đang dựng trang ${pageNo} của file PDF (bản vẽ CAD lớn có thể mất 1–2 phút)…`);
-    const main = await render(pageNo, MAX_SIDE, TARGET_DPI, 'image/png');
+    opts.onProgress?.(`Đang dựng trang ${pageNo} của file PDF (bản vẽ CAD lớn có thể mất vài phút, trang vẫn dùng được)…`);
+    // Máy thiếu bộ nhớ (RAM/GPU) không lưu được ảnh 8000 px → dựng lại nhỏ dần thay vì báo lỗi
+    let main: Awaited<ReturnType<typeof render>> | undefined;
+    let lastErr: unknown;
+    for (const side of [MAX_SIDE, 6000, 4096]) {
+      try {
+        main = await render(pageNo, side, TARGET_DPI, 'image/png');
+        break;
+      } catch (e) {
+        lastErr = e;
+        if (!/Readback|convertToBlob|toBlob|memory|allocat|canvas|mã hoá/i.test(String((e as Error)?.message ?? e))) throw e;
+        opts.onProgress?.(`Máy không đủ bộ nhớ dựng ảnh ${side} px – thử lại ở độ phân giải thấp hơn…`);
+      }
+    }
+    if (!main) throw lastErr;
     if (main.blob.size > LARGE_PNG_BYTES) {
       const jpg = await encode(main.canvas, 'image/jpeg', 0.92).catch(() => null);
       if (jpg && jpg.size < main.blob.size) main.blob = jpg;
