@@ -151,6 +151,9 @@ async fn store_artifacts(c: &Ctx, form: &worker::FormData, file: &Value) -> ApiR
         )));
     }
     let meta = clean_metadata(&storage::form_text(form, "metadata").unwrap_or_else(|| "{}".into()))?;
+    // Kết quả lớn đã gửi riêng (PUT /admin/files/:id/staged/:name) → không có trong form
+    let staged_s = storage::form_text(form, "staged").unwrap_or_default();
+    let staged: Vec<&str> = staged_s.split(',').map(str::trim).filter(|s| !s.is_empty()).collect();
     let img_mime = |b: &[u8]| match storage::sniff(&b[..b.len().min(64)]) {
         Some(Magic::Jpg) => Some("image/jpeg"),
         Some(Magic::Png) => Some("image/png"),
@@ -166,9 +169,15 @@ async fn store_artifacts(c: &Ctx, form: &worker::FormData, file: &Value) -> ApiR
         if w < 1.0 || h < 1.0 {
             return bad("Thiếu kích thước ảnh (metadata width/height)");
         }
-        let Some((_, display)) = storage::form_file(form, "display", MAX_ARTIFACT_MB).await? else { return bad("Thiếu ảnh hiển thị (trường \"display\")") };
-        let Some(m) = img_mime(&display) else { return bad("Ảnh hiển thị không hợp lệ") };
-        storage::put(&c.bucket, &sibling_key(&key, display_name(&ftype)), display, m).await?;
+        let dkey = sibling_key(&key, display_name(&ftype));
+        match storage::form_file(form, "display", MAX_ARTIFACT_MB).await? {
+            Some((_, display)) => {
+                let Some(m) = img_mime(&display) else { return bad("Ảnh hiển thị không hợp lệ") };
+                storage::put(&c.bucket, &dkey, display, m).await?;
+            }
+            None if staged.contains(&"display") && storage::exists(&c.bucket, &dkey).await?.is_some() => {}
+            None => return bad("Thiếu ảnh hiển thị (trường \"display\")"),
+        }
         if ftype == "pdf" {
             // Ảnh trang PDF độ phân giải đầy đủ (dùng dựng tile) + ảnh nhỏ từng trang để chọn trang
             if let Some((_, rendered)) = storage::form_file(form, "rendered", MAX_ARTIFACT_MB).await? {
@@ -185,12 +194,19 @@ async fn store_artifacts(c: &Ctx, form: &worker::FormData, file: &Value) -> ApiR
             }
         }
     } else if ftype == "dxf" {
-        let Some((_, src)) = storage::form_file(form, "source", MAX_ARTIFACT_MB).await? else { return bad("Thiếu hình học CAD (trường \"source\")") };
-        let head = String::from_utf8_lossy(&src[..src.len().min(200)]).to_string();
-        if !head.trim_start().starts_with('{') || !head.contains("FeatureCollection") {
-            return bad("source phải là GeoJSON FeatureCollection");
+        let skey = sibling_key(&key, "source.geojson");
+        let src = match storage::form_file(form, "source", MAX_ARTIFACT_MB).await? {
+            Some((_, src)) => src,
+            None if staged.contains(&"source") && storage::exists(&c.bucket, &skey).await?.is_some() => vec![],
+            None => return bad("Thiếu hình học CAD (trường \"source\")"),
+        };
+        if !src.is_empty() {
+            let head = String::from_utf8_lossy(&src[..src.len().min(200)]).to_string();
+            if !head.trim_start().starts_with('{') || !head.contains("FeatureCollection") {
+                return bad("source phải là GeoJSON FeatureCollection");
+            }
+            storage::put(&c.bucket, &skey, src, "application/geo+json").await?;
         }
-        storage::put(&c.bucket, &sibling_key(&key, "source.geojson"), src, "application/geo+json").await?;
     }
     Ok(Some((
         "UPDATE map_files SET status = 'ready', scan_status = 'skipped', metadata = ?, error = NULL, processed_at = ?, updated_at = ? WHERE id = ?".into(),
@@ -210,37 +226,95 @@ pub async fn upload(c: &mut Ctx, project_id: &str) -> ApiResult<Response> {
     if data.is_empty() {
         return bad("File rỗng");
     }
-    let real = storage::sniff(&data[..data.len().min(4096)]);
+    check_magic(&data[..data.len().min(4096)], ftype, magic)?;
+    let checksum = crate::auth::sha256_hex(&data);
+    let size = data.len();
+    let replaces = storage::form_text(&form, "replacesFileId").filter(|s| !s.is_empty());
+    let (lineage, version) = lineage_of(c, project_id, replaces.as_deref()).await?;
+    let id = new_id();
+    let key = format!("projects/{project_id}/files/{id}/original.{ftype}");
+    storage::put(&c.bucket, &key, data, mime).await?;
+    let up = NewFile { id: &id, project_id, key: &key, name: &name, ftype, mime, checksum: &checksum, size: size as u64, lineage, version, replaces };
+    register(c, &u, up, Some(&form)).await
+}
+
+/// Tải file gốc dạng thô (PUT, thân yêu cầu = nội dung file) – dùng cho bản vẽ lớn: ghi luồng thẳng vào R2,
+/// Worker không đọc file vào bộ nhớ. Trình duyệt gửi kèm ?name=…&sha256=… (mã băm do trình duyệt tính, dùng phát hiện trùng).
+/// File ở trạng thái "chờ xử lý"; kết quả xử lý gửi sau qua /admin/files/:id/staged/:name + /admin/files/:id/artifacts.
+pub async fn upload_raw(c: &mut Ctx, project_id: &str) -> ApiResult<Response> {
+    let u = c.require("layer.manage")?;
+    if !is_uuid(project_id) {
+        return bad("Validation failed (uuid is expected)");
+    }
+    c.assert_access(&u, project_id).await?;
+    let name = storage::safe_name(c.q("name").unwrap_or(""));
+    let Some((ftype, magic, mime)) = type_of_ext(&storage::ext_of(&name)) else { return bad("Chỉ nhận file DXF, DWG, PDF, JPG hoặc PNG") };
+    let Some(checksum) = c.q("sha256").filter(|s| s.len() == 64 && s.chars().all(|ch| ch.is_ascii_hexdigit())).map(str::to_lowercase) else {
+        return bad("Thiếu mã kiểm tra sha256");
+    };
+    let replaces = c.q("replacesFileId").filter(|s| !s.is_empty()).map(String::from);
+    let (lineage, version) = lineage_of(c, project_id, replaces.as_deref()).await?;
+    let id = new_id();
+    let key = format!("projects/{project_id}/files/{id}/original.{ftype}");
+    let size = storage::put_request_body(c, &key, mime, MAX_UPLOAD_MB).await?;
+    let head = storage::head_bytes(&c.bucket, &key, 4096).await?;
+    if let Err(e) = check_magic(&head, ftype, magic) {
+        let _ = c.bucket.delete(&key).await;
+        return Err(e);
+    }
+    let up = NewFile { id: &id, project_id, key: &key, name: &name, ftype, mime, checksum: &checksum, size, lineage, version, replaces };
+    register(c, &u, up, None).await
+}
+
+fn check_magic(head: &[u8], ftype: &str, magic: Magic) -> ApiResult<()> {
+    let real = storage::sniff(head);
     if real != Some(magic) {
         let seen = real.map(|m| format!(" (nhận diện là {})", format!("{m:?}").to_uppercase())).unwrap_or_default();
         return bad(format!("Nội dung file không phải {}{seen} – có thể file bị đổi đuôi hoặc hỏng", ftype.to_uppercase()));
     }
-    let checksum = crate::auth::sha256_hex(&data);
-    let size = data.len();
-    let (mut lineage, mut version) = (None::<String>, 1i64);
-    if let Some(prev_id) = storage::form_text(&form, "replacesFileId").filter(|s| !s.is_empty()) {
-        let prev = load_scoped(c, &prev_id).await?;
-        if prev.s("project_id") != project_id {
-            return bad("File được thay thế thuộc dự án khác");
-        }
-        let l = prev.s("lineage_id");
-        version = first(&c.db, "SELECT MAX(version) AS v FROM map_files WHERE lineage_id = ?", &p![&l]).await?.map(|r| r.i("v")).unwrap_or(0) + 1;
-        lineage = Some(l);
+    Ok(())
+}
+
+/// Dòng phiên bản khi tải lên thay cho một file cũ (lineage + số phiên bản kế tiếp).
+async fn lineage_of(c: &mut Ctx, project_id: &str, prev_id: Option<&str>) -> ApiResult<(Option<String>, i64)> {
+    let Some(prev_id) = prev_id else { return Ok((None, 1)) };
+    let prev = load_scoped(c, prev_id).await?;
+    if prev.s("project_id") != project_id {
+        return bad("File được thay thế thuộc dự án khác");
     }
-    let id = new_id();
-    let key = format!("projects/{project_id}/files/{id}/original.{ftype}");
-    storage::put(&c.bucket, &key, data, mime).await?;
+    let l = prev.s("lineage_id");
+    let v = first(&c.db, "SELECT MAX(version) AS v FROM map_files WHERE lineage_id = ?", &p![&l]).await?.map(|r| r.i("v")).unwrap_or(0) + 1;
+    Ok((Some(l), v))
+}
+
+struct NewFile<'a> {
+    id: &'a str,
+    project_id: &'a str,
+    key: &'a str,
+    name: &'a str,
+    ftype: &'static str,
+    mime: &'static str,
+    checksum: &'a str,
+    size: u64,
+    lineage: Option<String>,
+    version: i64,
+    replaces: Option<String>,
+}
+
+/// Ghi bản ghi file vừa lưu vào R2 (+ kết quả xử lý nếu form có), nhật ký; lỗi → xoá các object đã ghi.
+async fn register(c: &mut Ctx, u: &crate::auth::AuthUser, f: NewFile<'_>, form: Option<&worker::FormData>) -> ApiResult<Response> {
+    let (id, project_id, ftype) = (f.id.to_string(), f.project_id, f.ftype);
     let now = now_iso();
-    let row = json!({ "id": id, "file_type": ftype, "storage_key": key });
+    let row = json!({ "id": id, "file_type": ftype, "storage_key": f.key });
     let mut stmts = vec![
         (
             "INSERT INTO map_files (id, project_id, lineage_id, version, original_name, storage_key, file_type, mime_type, checksum, size_bytes,
                status, uploaded_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?)"
                 .into(),
-            p![&id, project_id, lineage.clone().unwrap_or(id.clone()), version, &name, &key, ftype, mime, &checksum, size, &u.id, &now, &now],
+            p![&id, project_id, f.lineage.clone().unwrap_or(id.clone()), f.version, f.name, f.key, ftype, f.mime, f.checksum, f.size as i64, &u.id, &now, &now],
         ),
         c.audit_stmt(Some(&u.id), "file.upload", "project", Some(project_id),
-            json!({ "fileId": id, "name": name, "type": ftype, "size": size, "sha256": checksum, "version": version, "replaces": storage::form_text(&form, "replacesFileId") })),
+            json!({ "fileId": id, "name": f.name, "type": ftype, "size": f.size, "sha256": f.checksum, "version": f.version, "replaces": f.replaces })),
     ];
     // DWG: chưa đọc được trên trình duyệt → đánh dấu chưa hỗ trợ ngay
     if ftype == "dwg" {
@@ -248,17 +322,55 @@ pub async fn upload(c: &mut Ctx, project_id: &str) -> ApiResult<Response> {
             "UPDATE map_files SET status = 'unsupported', error = ?, processed_at = ? WHERE id = ?".into(),
             p!["File DWG chưa đọc được trực tiếp – hãy lưu (Save As) thành DXF trong AutoCAD rồi tải lên lại", &now, &id],
         ));
-    } else if let Some(s) = store_artifacts(c, &form, &row).await? {
-        stmts.push(s);
+    } else if let Some(form) = form {
+        if let Some(s) = store_artifacts(c, form, &row).await? {
+            stmts.push(s);
+        }
     }
     if let Err(e) = batch(&c.db, stmts).await {
         let _ = storage::delete_prefix(&c.bucket, &format!("projects/{project_id}/files/{id}/")).await;
         return Err(e);
     }
-    let dup = first(&c.db, "SELECT id, original_name FROM map_files WHERE project_id = ? AND checksum = ? AND id <> ? LIMIT 1", &p![project_id, &checksum, &id]).await?;
+    let dup = first(&c.db, "SELECT id, original_name FROM map_files WHERE project_id = ? AND checksum = ? AND id <> ? LIMIT 1", &p![project_id, f.checksum, &id]).await?;
     let mut v = to_map_file(&reload(c, &id).await?);
     v["duplicateOf"] = dup.map(|d| json!({ "id": d.s("id"), "name": d.s("original_name") })).unwrap_or(Value::Null);
     json_status(&v, 201)
+}
+
+/// Gửi riêng một kết quả xử lý lớn (PUT, thân = dữ liệu thô) trước khi gọi /artifacts với staged=<tên,…>.
+pub async fn stage_artifact(c: &mut Ctx, id: &str, name: &str) -> ApiResult<Response> {
+    c.require("layer.manage")?;
+    let row = load_scoped(c, id).await?;
+    if row.s("status") != "queued" && row.s("status") != "processing" {
+        return conflict("File không ở trạng thái chờ xử lý");
+    }
+    let ftype = row.s("file_type");
+    let dest = match name {
+        "rendered" if ftype == "pdf" => "rendered.png",
+        "display" if is_raster(&ftype) => display_name(&ftype),
+        "source" if ftype == "dxf" => "source.geojson",
+        _ => return not_found("Không có loại kết quả này"),
+    };
+    let ct = c.req.headers().get("content-type").ok().flatten().unwrap_or_default();
+    let ct = match (name, ct.split(';').next().unwrap_or("").trim()) {
+        ("source", _) => "application/geo+json",
+        (_, m @ ("image/png" | "image/jpeg" | "image/webp")) => m,
+        _ => return bad("Ảnh phải là PNG, JPEG hoặc WebP"),
+    };
+    let key = sibling_key(&row.s("storage_key"), dest);
+    storage::put_request_body(c, &key, ct, MAX_ARTIFACT_MB).await?;
+    let head = storage::head_bytes(&c.bucket, &key, 200).await?;
+    let ok = if name == "source" {
+        let h = String::from_utf8_lossy(&head);
+        h.trim_start().starts_with('{') && h.contains("FeatureCollection")
+    } else {
+        matches!(storage::sniff(&head[..head.len().min(64)]), Some(Magic::Jpg | Magic::Png | Magic::Webp))
+    };
+    if !ok {
+        let _ = c.bucket.delete(&key).await;
+        return bad("Nội dung kết quả xử lý không hợp lệ");
+    }
+    json_ok(&json!({ "staged": name }))
 }
 
 /// Hàng đợi: file đang chờ trình duyệt xử lý (hoặc đang xử lý nhưng bỏ dở quá 10 phút), trong các dự án được phép.

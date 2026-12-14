@@ -434,3 +434,45 @@ pub fn form_text(form: &worker::FormData, field: &str) -> Option<String> {
 pub async fn read_form(c: &mut Ctx) -> ApiResult<worker::FormData> {
     c.req.form_data().await.map_err(|_| ApiError::BadRequest("Dữ liệu tải lên phải là multipart/form-data".into()))
 }
+
+/// Ghi thẳng thân yêu cầu (dữ liệu thô, có Content-Length) vào R2 mà không đọc vào bộ nhớ Worker.
+/// File bản vẽ 78 MB gửi kiểu multipart làm Worker vượt giới hạn CPU/bộ nhớ (phải đọc + phân tích cả yêu cầu)
+/// → kết nối bị cắt giữa chừng, trình duyệt báo "Không kết nối được máy chủ API".
+pub async fn put_request_body(c: &mut Ctx, key: &str, content_type: &str, max_mb: f64) -> ApiResult<u64> {
+    use worker::wasm_bindgen::JsCast;
+    let len: u64 = c
+        .req
+        .headers()
+        .get("content-length")
+        .ok()
+        .flatten()
+        .and_then(|v| v.trim().parse().ok())
+        .ok_or_else(|| ApiError::BadRequest("Thiếu Content-Length".into()))?;
+    if len == 0 {
+        return bad("File rỗng");
+    }
+    if len as f64 > max_mb * 1024.0 * 1024.0 {
+        return Err(ApiError::PayloadTooLarge(format!("File quá lớn (tối đa {max_mb} MB)")));
+    }
+    let Some(body) = c.req.inner().body() else { return bad("File rỗng") };
+    // Qua FixedLengthStream để R2 biết trước độ dài (bắt buộc khi ghi luồng); lệch số byte → lỗi, không ghi file hỏng
+    let fixed = worker::worker_sys::FixedLengthStream::new_big_int(worker::js_sys::BigInt::from(len)).map_err(worker::Error::from)?;
+    let pipe: worker::js_sys::Function =
+        worker::js_sys::Reflect::get(&body, &"pipeThrough".into()).map_err(worker::Error::from)?.unchecked_into();
+    let out: worker::web_sys::ReadableStream = pipe.call1(&body, &fixed).map_err(worker::Error::from)?.unchecked_into();
+    c.bucket
+        .put(key, worker::Data::ReadableStream(out))
+        .http_metadata(HttpMetadata { content_type: Some(content_type.to_string()), ..Default::default() })
+        .execute()
+        .await?;
+    Ok(len)
+}
+
+/// `n` byte đầu của object (nhận diện định dạng sau khi ghi luồng).
+pub async fn head_bytes(bucket: &Bucket, key: &str, n: u64) -> ApiResult<Vec<u8>> {
+    let Some(obj) = bucket.get(key).range(worker::Range::Prefix { length: n }).execute().await? else { return Ok(vec![]) };
+    match obj.body() {
+        Some(b) => Ok(b.bytes().await?),
+        None => Ok(vec![]),
+    }
+}

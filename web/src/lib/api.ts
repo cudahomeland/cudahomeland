@@ -36,11 +36,14 @@ export async function api<T>(path: string, init: { method?: string; body?: unkno
 /** Bản vẽ tải lên được xử lý ngay trên trình duyệt (DXF → GeoJSON, PDF → ảnh, ảnh → bản hiển thị) rồi gửi kèm. */
 const DRAWING_UPLOAD = /^\/admin\/projects\/[0-9a-f-]{36}\/files$/i;
 /**
- * File gốc + kết quả xử lý vượt mức này → gửi làm hai lần (file gốc, rồi kết quả qua /admin/files/:id/artifacts).
- * Worker API đọc cả yêu cầu vào bộ nhớ (giới hạn 128 MB/Worker); một yêu cầu ~60 MB (PDF A0 20 MB + ảnh dựng)
- * làm Worker vượt bộ nhớ và trình duyệt báo "Không kết nối được máy chủ API".
+ * File gốc + kết quả xử lý vượt mức này → không gửi multipart (Worker API phải đọc + phân tích cả yêu cầu, vượt giới hạn
+ * CPU/bộ nhớ: PDF 78 MB bị cắt kết nối giữa chừng, trình duyệt báo "Không kết nối được máy chủ API"). Thay vào đó:
+ * file gốc gửi thô (PUT …/files/raw, ghi luồng thẳng vào R2) → giữ quyền xử lý → ảnh kết quả lớn gửi thô từng cái
+ * (PUT /admin/files/:id/staged/:name) → phần còn lại qua POST /admin/files/:id/artifacts.
  */
 const SPLIT_UPLOAD_BYTES = 30 * 1024 * 1024;
+/** Kết quả xử lý lớn hơn mức này được gửi riêng dạng thô */
+const STAGE_BYTES = 4 * 1024 * 1024;
 const blobBytes = (f: FormData) => [...f.values()].reduce((n, v) => n + (v instanceof Blob ? v.size : 0), 0);
 
 /** onStatus: thông báo từng bước xử lý bản vẽ trên trình duyệt (trước khi gửi), null khi bắt đầu gửi. */
@@ -58,13 +61,18 @@ export async function upload<T>(path: string, form: FormData, onProgress?: (pct:
         onProgress?.(0);
         const out = await processFileOffThread(file, kind, { onProgress: onStatus }).finally(() => onStatus?.(null));
         if (file.size + blobBytes(out) > SPLIT_UPLOAD_BYTES) {
-          // 1) File gốc (máy chủ để "chờ xử lý") → 2) giữ quyền xử lý để tab nền không xử lý lại → 3) gửi kết quả
-          const created = await sendForm<{ id: string; duplicateOf?: unknown }>(path, form, onProgress);
+          // 1) File gốc gửi thô (máy chủ để "chờ xử lý") → 2) giữ quyền xử lý để tab nền không xử lý lại → 3) gửi kết quả
+          onStatus?.('Đang tính mã kiểm tra file…');
+          const qs = new URLSearchParams({ name: file.name, sha256: await sha256Hex(file) });
+          const replaces = form.get('replacesFileId');
+          if (typeof replaces === 'string' && replaces) qs.set('replacesFileId', replaces);
+          onStatus?.(null);
+          const created = await send<{ id: string; duplicateOf?: unknown }>('PUT', `${path}/raw?${qs}`, file, onProgress);
           onStatus?.('Đang gửi kết quả xử lý…');
           onProgress?.(0);
           try {
             await fetch(`${BASE}/admin/files/${created.id}/claim`, { method: 'POST', credentials: 'include' });
-            const done = await sendForm<Record<string, unknown>>(`/admin/files/${created.id}/artifacts`, out, onProgress);
+            const done = await sendArtifacts<Record<string, unknown>>(created.id, out, onProgress);
             return { ...done, duplicateOf: created.duplicateOf ?? null } as T;
           } catch (e) {
             throw new ApiError((e as ApiError).status ?? 0,
@@ -91,10 +99,38 @@ export async function upload<T>(path: string, form: FormData, onProgress?: (pct:
   return sendForm<T>(path, form, onProgress);
 }
 
+/** Mã SHA-256 (hex) của file – máy chủ dùng để phát hiện file trùng khi file gốc gửi dạng thô. */
+async function sha256Hex(b: Blob): Promise<string> {
+  const d = new Uint8Array(await crypto.subtle.digest('SHA-256', await b.arrayBuffer()));
+  return [...d].map((x) => x.toString(16).padStart(2, '0')).join('');
+}
+
+/**
+ * Gửi kết quả xử lý cho file đang chờ: ảnh lớn (ảnh trang PDF, ảnh hiển thị, hình học CAD) gửi thô từng cái,
+ * phần còn lại (trạng thái, metadata, ảnh nhỏ) qua multipart kèm staged=<tên,…>.
+ */
+export async function sendArtifacts<T>(fileId: string, out: FormData, onProgress?: (pct: number) => void): Promise<T> {
+  const rest = new FormData();
+  const staged: string[] = [];
+  const big = ['rendered', 'display', 'source'].filter((k) => { const v = out.get(k); return v instanceof Blob && v.size > STAGE_BYTES; });
+  out.forEach((v, k) => { if (!big.includes(k)) rest.append(k, v); });
+  for (const k of big) {
+    await send('PUT', `/admin/files/${fileId}/staged/${k}`, out.get(k) as Blob, onProgress);
+    staged.push(k);
+  }
+  if (staged.length) rest.set('staged', staged.join(','));
+  return send<T>('POST', `/admin/files/${fileId}/artifacts`, rest, onProgress);
+}
+
 function sendForm<T>(path: string, form: FormData, onProgress?: (pct: number) => void): Promise<T> {
+  return send<T>('POST', path, form, onProgress);
+}
+
+function send<T>(method: 'POST' | 'PUT', path: string, body: FormData | Blob, onProgress?: (pct: number) => void): Promise<T> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    xhr.open('POST', `${BASE}${path}`);
+    xhr.open(method, `${BASE}${path}`);
+    if (body instanceof Blob) xhr.setRequestHeader('Content-Type', body.type || 'application/octet-stream');
     xhr.withCredentials = true;
     xhr.upload.onprogress = (e) => { if (e.lengthComputable && onProgress) onProgress(Math.round((e.loaded / e.total) * 100)); };
     xhr.onerror = () => reject(new ApiError(0, 'Không kết nối được máy chủ API.'));
@@ -105,7 +141,7 @@ function sendForm<T>(path: string, form: FormData, onProgress?: (pct: number) =>
       const msg = xhr.status === 413 ? 'File quá lớn so với giới hạn cho phép.' : data?.message;
       reject(new ApiError(xhr.status, Array.isArray(msg) ? msg.join('; ') : msg || `Lỗi ${xhr.status}`));
     };
-    xhr.send(form);
+    xhr.send(body);
   });
 }
 

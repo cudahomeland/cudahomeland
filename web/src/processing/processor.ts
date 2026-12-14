@@ -98,7 +98,8 @@ export async function processQueued(f: QueuedFile): Promise<void> {
     form = await processFileOffThread(await orig.blob(), kind, { pdfPage: f.pdfPage || 1, pdfThumbsDone: thumbs > 0 ? thumbs : undefined, onProgress: label });
   }
   label('gửi kết quả…');
-  await fetch(`/api/v1/admin/files/${f.id}/artifacts`, { method: 'POST', body: form, credentials: 'same-origin' });
+  const { sendArtifacts } = await import('@/lib/api');
+  await sendArtifacts(f.id, form).catch((e) => console.warn('Gửi kết quả xử lý lỗi', f.id, e));
   window.dispatchEvent(new CustomEvent('vreg:file-processed', { detail: { id: f.id } }));
 }
 
