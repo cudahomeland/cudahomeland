@@ -23,6 +23,8 @@ export default function FilesSection({ projectId }: { projectId: string }) {
   /** File PDF đang mở bảng chọn trang */
   const [pagesOf, setPagesOf] = useState<string | null>(null);
   const [progress, setProgress] = useState<number | null>(null);
+  /** Bước xử lý bản vẽ trên trình duyệt trước khi gửi (dựng PDF, đọc DXF…) */
+  const [stage, setStage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const replaceRef = useRef<string | null>(null);
@@ -60,7 +62,7 @@ export default function FilesSection({ projectId }: { projectId: string }) {
     if (replaceRef.current) form.append('replacesFileId', replaceRef.current);
     setProgress(0);
     try {
-      const r = await upload<MapFile & { duplicateOf: { name: string } | null }>(`/admin/projects/${projectId}/files`, form, setProgress);
+      const r = await upload<MapFile & { duplicateOf: { name: string } | null }>(`/admin/projects/${projectId}/files`, form, setProgress, setStage);
       setNotice(`Đã tải lên "${r.originalName}"${r.version > 1 ? ` (phiên bản ${r.version})` : ''}. Hệ thống đang xử lý…`
         + (r.duplicateOf ? ` Lưu ý: nội dung trùng với file "${r.duplicateOf.name}".` : ''));
       await load();
@@ -68,6 +70,7 @@ export default function FilesSection({ projectId }: { projectId: string }) {
       setError((e as Error).message);
     } finally {
       setProgress(null);
+      setStage(null);
       replaceRef.current = null;
     }
   }
@@ -117,7 +120,7 @@ export default function FilesSection({ projectId }: { projectId: string }) {
         <h2>Bản vẽ CAD/PDF/JPG & căn chỉnh</h2>
         {canManage && (
           <button className="btn small primary" disabled={progress !== null} onClick={() => pick(null)}>
-            {progress !== null ? `Đang tải lên ${progress}%…` : '+ Tải bản vẽ (DXF, DWG, PDF, JPG, PNG)'}
+            {progress !== null ? (stage ?? `Đang tải lên ${progress}%…`) : '+ Tải bản vẽ (DXF, DWG, PDF, JPG, PNG)'}
           </button>
         )}
         <input ref={inputRef} type="file" accept={ACCEPT} hidden
@@ -125,7 +128,7 @@ export default function FilesSection({ projectId }: { projectId: string }) {
       </div>
       <p className="muted small">
         File gốc được lưu nguyên vẹn (không ghi đè). Sau khi xử lý xong, bấm <b>Căn chỉnh</b> để đặt các cặp điểm khống chế giữa bản vẽ và bản đồ vệ tinh.
-        Lớp chỉ được công bố sau khi người có quyền duyệt. DWG được tự chuyển sang DXF; nếu báo lỗi, mở bản vẽ trong AutoCAD → Save As → DXF rồi tải lại.
+        Lớp chỉ được công bố sau khi người có quyền duyệt. File DWG chưa đọc trực tiếp được: mở bản vẽ trong AutoCAD → Save As → DXF rồi tải file DXF lên.
         PDF: trang có bản đồ được chuyển thành ảnh nét cao (300 dpi) rồi căn chỉnh như ảnh JPG/PNG. Hồ sơ nhiều trang: bấm <b>Chọn trang</b> để chọn trang có bản đồ.
       </p>
       {error && <p className="alert error">{error}</p>}

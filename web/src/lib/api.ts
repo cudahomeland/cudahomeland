@@ -36,14 +36,15 @@ export async function api<T>(path: string, init: { method?: string; body?: unkno
 /** Bản vẽ tải lên được xử lý ngay trên trình duyệt (DXF → GeoJSON, PDF → ảnh, ảnh → bản hiển thị) rồi gửi kèm. */
 const DRAWING_UPLOAD = /^\/admin\/projects\/[0-9a-f-]{36}\/files$/i;
 
-export async function upload<T>(path: string, form: FormData, onProgress?: (pct: number) => void): Promise<T> {
+/** onStatus: thông báo từng bước xử lý bản vẽ trên trình duyệt (trước khi gửi), null khi bắt đầu gửi. */
+export async function upload<T>(path: string, form: FormData, onProgress?: (pct: number) => void, onStatus?: (msg: string | null) => void): Promise<T> {
   const file = form.get('file');
   if (DRAWING_UPLOAD.test(path) && file instanceof File) {
     const { kindOf, processFile } = await import('@/processing/process');
     const kind = kindOf(file.name);
     if (kind) {
       onProgress?.(0);
-      const out = await processFile(file, kind);
+      const out = await processFile(file, kind, { onProgress: onStatus }).finally(() => onStatus?.(null));
       out.forEach((v, k) => form.set(k, v));
     }
   } else if (file instanceof File) {

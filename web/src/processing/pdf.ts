@@ -2,9 +2,13 @@
 // ngay trên trình duyệt (pdf.js tự chạy trong Web Worker riêng; không thực thi mã nhúng trong PDF).
 import * as pdfjs from 'pdfjs-dist';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
-import { ctx2d, encode, makeCanvas } from './raster';
+import rendererUrl from 'pdfjs-dist/build/pdf.renderer.min.mjs?url';
+import { ctx2d, encode, makeCanvas, type Canvas2D } from './raster';
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
+// pdf.js 6: vẽ trang trong luồng nền riêng (OffscreenCanvas). Bản vẽ CAD hàng triệu nét (vd PDF A0 ~5 triệu đoạn)
+// trước đây làm đơ tab ~2 phút mỗi lần vẽ; nay tab vẫn phản hồi và nhanh hơn ~3 lần. Trình duyệt không hỗ trợ → pdf.js tự vẽ như cũ.
+if (typeof document !== 'undefined') pdfjs.GlobalWorkerOptions.rendererSrc = rendererUrl;
 
 const TARGET_DPI = 300;
 const MAX_SIDE = 8000;
@@ -21,6 +25,17 @@ export interface PdfRender {
   pageHeightPt: number;
   dpi: number;
   thumbs: Blob[];
+}
+
+/** Ảnh nhỏ JPEG (cạnh dài ≤ maxSide) thu từ canvas đã vẽ. */
+async function shrink(src: Canvas2D, maxSide: number): Promise<Blob> {
+  const k = Math.min(1, maxSide / Math.max(src.width, src.height));
+  const t = makeCanvas(Math.max(1, Math.round(src.width * k)), Math.max(1, Math.round(src.height * k)));
+  const ctx = ctx2d(t);
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, t.width, t.height);
+  ctx.drawImage(src as CanvasImageSource, 0, 0, t.width, t.height);
+  return encode(t, 'image/jpeg', 0.8);
 }
 
 export async function pdfToPng(data: ArrayBuffer, opts: { page?: number; thumbs?: boolean; onProgress?: (msg: string) => void } = {}): Promise<PdfRender> {
@@ -54,24 +69,36 @@ export async function pdfToPng(data: ArrayBuffer, opts: { page?: number; thumbs?
       const viewport = page.getViewport({ scale });
       const w = Math.max(1, Math.floor(viewport.width));
       const h = Math.max(1, Math.floor(viewport.height));
-      const canvas = makeCanvas(w, h);
-      const ctx = ctx2d(canvas);
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(0, 0, w, h);
-      await page.render({ canvas: canvas as HTMLCanvasElement, canvasContext: ctx as CanvasRenderingContext2D, viewport, background: 'rgb(255,255,255)' }).promise;
+      let canvas: Canvas2D;
+      if (typeof document !== 'undefined') {
+        // Thẻ <canvas> để pdf.js chuyển việc vẽ sang luồng nền (cần canvas thật, không nhận canvasContext)
+        const el = document.createElement('canvas');
+        el.width = w;
+        el.height = h;
+        await page.render({ canvas: el, viewport, background: 'rgb(255,255,255)' }).promise;
+        canvas = el;
+      } else {
+        canvas = makeCanvas(w, h);
+        const ctx = ctx2d(canvas);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, w, h);
+        await page.render({ canvas: canvas as HTMLCanvasElement, canvasContext: ctx as CanvasRenderingContext2D, viewport, background: 'rgb(255,255,255)' }).promise;
+      }
       const blob = await encode(canvas, type, type === 'image/jpeg' ? 0.8 : undefined);
       page.cleanup();
-      return { blob, base, scale };
+      return { blob, base, scale, canvas };
     }
 
-    opts.onProgress?.(`Đang dựng trang ${pageNo}…`);
+    opts.onProgress?.(`Đang dựng trang ${pageNo} của file PDF (bản vẽ CAD lớn có thể mất 1–2 phút)…`);
     const main = await render(pageNo, MAX_SIDE, TARGET_DPI, 'image/png');
     const thumbs: Blob[] = [];
     if (opts.thumbs) {
       const n = Math.min(doc.numPages, MAX_PDF_THUMBS);
       for (let i = 1; i <= n; i++) {
         if (n > 3) opts.onProgress?.(`Ảnh nhỏ trang ${i}/${n}…`);
-        thumbs.push((await render(i, THUMB_SIDE, 72, 'image/jpeg')).blob);
+        // Trang vừa vẽ: thu nhỏ từ ảnh đã có thay vì vẽ lại (bản vẽ nặng mất hàng chục giây mỗi lần vẽ)
+        const reused = i === pageNo ? await shrink(main.canvas, THUMB_SIDE).catch(() => null) : null;
+        thumbs.push(reused ?? (await render(i, THUMB_SIDE, 72, 'image/jpeg')).blob);
       }
     }
     return {
