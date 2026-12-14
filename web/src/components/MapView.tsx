@@ -259,6 +259,20 @@ export default function MapView(props: MapViewProps) {
     m.addControl(new maplibregl.GeolocateControl({}), 'top-right');
     m.addControl(new maplibregl.ScaleControl({ unit: 'metric' }), 'bottom-left');
 
+    // Điện thoại: dòng ghi nguồn bản đồ để thu gọn (nút ⓘ) — MapLibre mặc định mở sẵn tới khi người dùng kéo bản đồ.
+    // Chỉ tự thu khi người dùng chưa tự bấm ⓘ mở ra.
+    const box = container.current;
+    let attribUserOpened = false;
+    const collapseAttrib = () => {
+      if (attribUserOpened || !window.matchMedia('(max-width: 720px)').matches) return;
+      const el = box.querySelector('.maplibregl-ctrl-attrib.maplibregl-compact-show');
+      if (el) { el.classList.remove('maplibregl-compact-show'); el.removeAttribute('open'); }
+    };
+    const onAttribClick = (e: MouseEvent) => { if ((e.target as Element | null)?.closest?.('.maplibregl-ctrl-attrib-button')) attribUserOpened = true; };
+    box.addEventListener('click', onAttribClick, true);
+    m.on('styledata', collapseAttrib);
+    m.on('idle', collapseAttrib);
+
     m.on('load', () => {
       m.addSource('boundaries', { type: 'geojson', data: EMPTY as never });
       m.addSource('focus-boundary', { type: 'geojson', data: EMPTY as never });
@@ -394,6 +408,7 @@ export default function MapView(props: MapViewProps) {
     });
 
     return () => {
+      box.removeEventListener('click', onAttribClick, true);
       overlayCtrl.current.forEach((c) => c.abort());
       propCtrl.current?.abort();
       propsRef.current.onMap?.(null);
