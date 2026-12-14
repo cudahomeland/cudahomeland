@@ -121,6 +121,8 @@ export default function HomePage() {
   // Mở thẻ sản phẩm → thu sheet để thấy bản đồ; chọn dự án → hiện nửa màn hình
   useEffect(() => { if (narrow && card) setSheet('peek'); }, [narrow, card, setSheet]);
   useEffect(() => { if (narrow && selectedId) setSheet('half'); }, [narrow, selectedId, setSheet]);
+  // Đang chọn điểm cho Phân tích: thu sheet để có chỗ chạm bản đồ
+  useEffect(() => { if (narrow && picking) setSheet('peek'); }, [narrow, picking, setSheet]);
   const onOpenProperty = useCallback((id: string) => { setCard(id); setAnalysis(false); }, []);
   const closeCard = useCallback(() => setCard(null), []);
   /** Bấm sản phẩm / khối lô ở 3D → mở thẻ thông tin sản phẩm giống như 2D */

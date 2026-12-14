@@ -1110,3 +1110,13 @@ a.ct-item:hover { border-color: var(--accent); transform: translateY(-1px); tran
 @media (max-width: 370px) {
   .topbar > a:not(.logo) { padding: 6px 4px; }
 }
+
+/* Phân tích → "Chọn điểm trên bản đồ": máy tính giữ nguyên bảng; điện thoại thu bảng thành thanh nhỏ để chừa chỗ chạm bản đồ */
+.analysis-pickbar { display: none; }
+@media (max-width: 720px) {
+  .analysis-panel.picking { top: 50px; bottom: auto; left: 50%; right: auto; transform: translateX(-50%); width: max-content; max-width: calc(100% - 24px); max-height: none; border-radius: 22px; }
+  /* Bảng kết quả dừng phía trên la bàn và nút Vệ tinh/Bản đồ ở đáy bản đồ */
+  .main.has-sheet .analysis-panel:not(.picking) { max-height: max(160px, calc(100% - 52px - 230px)); }
+  .analysis-panel.picking > :not(.analysis-pickbar) { display: none; }
+  .analysis-panel.picking .analysis-pickbar { display: flex; align-items: center; gap: 10px; padding: 6px 6px 6px 14px; font-weight: 600; color: #111; }
+}

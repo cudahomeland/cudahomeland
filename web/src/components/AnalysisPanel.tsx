@@ -204,7 +204,14 @@ export default function AnalysisPanel({ map, project, onClose, onPickingChange, 
   const names = new Map(comparison?.projects.map((p) => [p.id, p.name]) ?? []);
 
   return (
-    <div className="analysis-panel" role="dialog" aria-label="Công cụ phân tích">
+    <div className={`analysis-panel${picking ? ' picking' : ''}`} role="dialog" aria-label="Công cụ phân tích">
+      {/* Điện thoại: khi đang chọn điểm, bảng thu thành thanh nhỏ này để chừa chỗ chạm bản đồ (CSS ẩn trên máy tính) */}
+      {picking && (
+        <div className="analysis-pickbar" role="status">
+          <span>Chạm lên bản đồ để chọn tâm</span>
+          <button className="btn small" onClick={() => setPicking(false)}>Huỷ</button>
+        </div>
+      )}
       <div className="analysis-head">
         <div className="tabs" role="tablist">
           <button role="tab" aria-selected={tab === 'radius'} onClick={() => setTab('radius')}>Vùng bán kính</button>
