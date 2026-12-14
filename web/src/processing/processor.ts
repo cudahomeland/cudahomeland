@@ -8,12 +8,34 @@ import { buildLayerTiles, loadTileSource, type TileJob } from './tiles';
  * (Chrome báo "Trang không phản hồi"), nhất là khi đang xử lý bản vẽ tải lên cùng lúc.
  * Trình duyệt không có OffscreenCanvas/Worker module → dựng trên luồng chính như trước.
  */
+/**
+ * Việc nặng ở luồng trước (xử lý bản vẽ vừa chọn tải lên): tạm dừng mọi xử lý nền trong tab.
+ * Dựng PDF CAD lớn (~1,5 GB) cùng lúc dựng tile (giải mã ảnh lớn) làm tab Chrome hết bộ nhớ ("Out of Memory").
+ */
+let foreground = 0;
+let stopTiles: (() => void) | null = null;
+class Paused extends Error {}
+
+export async function beginForegroundWork(): Promise<void> {
+  foreground++;
+  stopTiles?.();
+  // Chờ lượt xử lý nền đang chạy kết thúc (dựng tile dừng ngay; xử lý file đang dở thì chờ xong)
+  while (running) await new Promise((r) => setTimeout(r, 200));
+}
+
+export function endForegroundWork(): void {
+  foreground = Math.max(0, foreground - 1);
+  if (!foreground && typeof window !== 'undefined') window.dispatchEvent(new Event('vreg:queue-changed'));
+}
+
 async function buildTilesOffThread(job: TileJob, onProgress: (m: string) => void): Promise<number> {
   const src = await loadTileSource(job, onProgress);
+  if (foreground) throw new Paused();
   if (typeof Worker === 'undefined' || typeof OffscreenCanvas === 'undefined') return buildLayerTiles(job, onProgress, src);
   const w = new Worker(new URL('./tiles.worker.ts', import.meta.url), { type: 'module' });
   try {
     return await new Promise<number>((ok, fail) => {
+      stopTiles = () => { w.terminate(); fail(new Paused()); };
       w.onmessage = (e: MessageEvent<{ type: string; n?: number; m?: string }>) => {
         if (e.data.type === 'progress') onProgress(e.data.m ?? '');
         else if (e.data.type === 'done') ok(e.data.n ?? 0);
@@ -23,6 +45,7 @@ async function buildTilesOffThread(job: TileJob, onProgress: (m: string) => void
       w.postMessage({ job, src });
     });
   } finally {
+    stopTiles = null;
     w.terminate();
   }
 }
@@ -81,20 +104,23 @@ export async function processQueued(f: QueuedFile): Promise<void> {
 
 let running = false;
 async function tick(): Promise<boolean> {
-  if (running) return true;
+  if (running || foreground) return true;
   running = true;
   try {
     const files = (await get<QueuedFile[]>('/api/v1/admin/files/queue')) ?? [];
     for (const f of files) {
+      if (foreground) return true;
       try { await processQueued(f); } catch (e) { console.warn('Xử lý file lỗi', f.id, e); }
     }
     const layers = (await get<TileJob[]>('/api/v1/admin/layers/tile-queue')) ?? [];
     for (const l of layers) {
+      if (foreground) break;
       try {
         const n = await buildTilesOffThread(l, (m) => status(`Lớp ảnh quy hoạch: ${m}`));
         status(`Đã dựng xong ${n} tile cho lớp ảnh`);
         window.dispatchEvent(new CustomEvent('vreg:tiles-built', { detail: { layerId: l.layerId } }));
       } catch (e) {
+        if (e instanceof Paused) break; // tiếp tục ở lượt sau, khi bản vẽ tải lên đã xử lý xong
         console.warn('Dựng tile lỗi', l.layerId, e);
         status(`Không dựng được tile: ${(e as Error).message}`);
         await new Promise((r) => setTimeout(r, 4000));

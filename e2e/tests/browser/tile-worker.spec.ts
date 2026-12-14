@@ -5,6 +5,7 @@ import { expect, test } from '@playwright/test';
 import { API_URL } from '../../env';
 import { P, fixtures, login } from '../../helpers';
 import { createImageLayer, tileOf } from '../image-layer';
+import { noisyPdf } from '../pdf-fixtures';
 
 /** PNG RGB nhiễu W×H (khớp kích thước khai báo trong createImageLayer). */
 function noisyPng(w: number, h: number): Buffer {
@@ -59,5 +60,45 @@ test('tab quản trị dựng tile trong Web Worker, trang vẫn phản hồi, t
   const r = await admin.get(`${P}/layers/${layer.layerId}/tiles/${t.z}/${t.x}/${t.y}?v=${layer.clipKey}`);
   expect(r.status()).toBe(200);
   expect(r.headers()['content-type']).toBe('image/webp');
+  await admin.dispose();
+});
+
+test('đang dựng tile mà tải bản vẽ lên: dựng tile tạm dừng, tải xong thì dựng tiếp', async ({ page }) => {
+  test.setTimeout(300_000);
+  const f = fixtures();
+  const layer = await createImageLayer(f, 'private', noisyPng(2000, 1500));
+  const admin = await login(f.users.admin.email, API_URL);
+  await page.context().addCookies((await admin.storageState()).cookies);
+
+  // Mốc thời gian: các lượt gửi tile, lúc bắt đầu/kết thúc tải bản vẽ
+  const tilePosts: number[] = [];
+  let uploadSent = 0;
+  page.on('request', (r) => {
+    if (r.method() !== 'POST') return;
+    if (/\/admin\/layers\/[^/]+\/tiles$/.test(r.url())) tilePosts.push(Date.now());
+    if (/\/admin\/projects\/[^/]+\/files$/.test(r.url())) uploadSent = Date.now();
+  });
+  const workerUp = new Promise<void>((ok) => page.on('worker', (w) => { if (w.url().includes('tiles.worker')) ok(); }));
+  await page.goto(`/admin/projects/${layer.projectId}`);
+  await page.evaluate(() => {
+    const b: string[] = ((window as unknown as { __built: string[] }).__built = []);
+    window.addEventListener('vreg:tiles-built', (e) => b.push((e as CustomEvent<{ layerId: string }>).detail.layerId));
+  });
+  await workerUp;
+
+  const picked = Date.now();
+  const input = page.locator('input[type=file][accept*=".pdf"]').first();
+  await input.setInputFiles({ name: 'ban-ve-khi-dung-tile.pdf', mimeType: 'application/pdf', buffer: noisyPdf(2400, 1800) });
+  await expect(page.getByText(/Đã tải lên "ban-ve-khi-dung-tile\.pdf"/)).toBeVisible({ timeout: 200_000 });
+  const uploaded = Date.now();
+
+  // Từ lúc chọn file (+1 s cho lượt gửi đang dở) tới khi gửi bản vẽ: không gửi thêm tile nào
+  const during = tilePosts.filter((t) => t > picked + 1000 && t < uploadSent);
+  expect(uploadSent).toBeGreaterThan(picked);
+  expect(during, 'dựng tile phải tạm dừng khi đang xử lý bản vẽ tải lên').toEqual([]);
+
+  // Sau khi tải xong, lớp ảnh vẫn được dựng tiếp tới khi xong
+  await page.waitForFunction((id) => (window as unknown as { __built: string[] }).__built.includes(id), layer.layerId, { timeout: 120_000 });
+  expect(tilePosts.some((t) => t >= uploaded)).toBe(true);
   await admin.dispose();
 });

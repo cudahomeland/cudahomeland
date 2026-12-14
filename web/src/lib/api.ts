@@ -50,25 +50,34 @@ export async function upload<T>(path: string, form: FormData, onProgress?: (pct:
     const { kindOf, processFile } = await import('@/processing/process');
     const kind = kindOf(file.name);
     if (kind) {
-      onProgress?.(0);
-      const out = await processFile(file, kind, { onProgress: onStatus }).finally(() => onStatus?.(null));
-      if (file.size + blobBytes(out) > SPLIT_UPLOAD_BYTES) {
-        // 1) File gốc (máy chủ để "chờ xử lý") → 2) giữ quyền xử lý để tab nền không xử lý lại → 3) gửi kết quả
-        const created = await sendForm<{ id: string; duplicateOf?: unknown }>(path, form, onProgress);
-        onStatus?.('Đang gửi kết quả xử lý…');
+      // Tạm dừng xử lý nền (dựng tile lớp ảnh…) để tab không hết bộ nhớ khi dựng bản vẽ lớn
+      const bg = await import('@/processing/processor');
+      onStatus?.('Đang tạm dừng việc nền (dựng tile lớp ảnh)…');
+      await bg.beginForegroundWork();
+      try {
         onProgress?.(0);
-        try {
-          await fetch(`${BASE}/admin/files/${created.id}/claim`, { method: 'POST', credentials: 'include' });
-          const done = await sendForm<Record<string, unknown>>(`/admin/files/${created.id}/artifacts`, out, onProgress);
-          return { ...done, duplicateOf: created.duplicateOf ?? null } as T;
-        } catch (e) {
-          throw new ApiError((e as ApiError).status ?? 0,
-            `Đã lưu file gốc nhưng chưa gửi được kết quả xử lý (${(e as Error).message}). Trang quản trị sẽ tự xử lý lại sau ít phút.`);
-        } finally {
-          onStatus?.(null);
+        const out = await processFile(file, kind, { onProgress: onStatus }).finally(() => onStatus?.(null));
+        if (file.size + blobBytes(out) > SPLIT_UPLOAD_BYTES) {
+          // 1) File gốc (máy chủ để "chờ xử lý") → 2) giữ quyền xử lý để tab nền không xử lý lại → 3) gửi kết quả
+          const created = await sendForm<{ id: string; duplicateOf?: unknown }>(path, form, onProgress);
+          onStatus?.('Đang gửi kết quả xử lý…');
+          onProgress?.(0);
+          try {
+            await fetch(`${BASE}/admin/files/${created.id}/claim`, { method: 'POST', credentials: 'include' });
+            const done = await sendForm<Record<string, unknown>>(`/admin/files/${created.id}/artifacts`, out, onProgress);
+            return { ...done, duplicateOf: created.duplicateOf ?? null } as T;
+          } catch (e) {
+            throw new ApiError((e as ApiError).status ?? 0,
+              `Đã lưu file gốc nhưng chưa gửi được kết quả xử lý (${(e as Error).message}). Trang quản trị sẽ tự xử lý lại sau ít phút.`);
+          } finally {
+            onStatus?.(null);
+          }
         }
+        out.forEach((v, k) => form.set(k, v));
+        return await sendForm<T>(path, form, onProgress);
+      } finally {
+        bg.endForegroundWork();
       }
-      out.forEach((v, k) => form.set(k, v));
     }
   } else if (file instanceof File) {
     // Ảnh sản phẩm / tin tức / panorama / chân dung: thu nhỏ, xoay chiều, xoá EXIF ngay trên trình duyệt
