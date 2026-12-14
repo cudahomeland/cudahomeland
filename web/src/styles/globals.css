@@ -1052,9 +1052,9 @@ a.ct-item:hover { border-color: var(--accent); transform: translateY(-1px); tran
 
 /* ---- Nội dung render sẵn ở server (SEO/GEO): hiển thị tới khi giao diện tương tác nạp xong ---- */
 /* Màn hình chờ khi có JS: nội dung tĩnh vẫn nằm trong HTML (SEO) nhưng không chớp lên rồi biến mất */
-.js .ssr { position: fixed; inset: 0; z-index: 9999; max-width: none; margin: 0; padding: 0; background: var(--bg) url(/logo.png) center calc(50% - 28px) / 180px auto no-repeat; }
-.js .ssr > * { display: none; }
-.js .ssr::after { content: ""; position: absolute; left: 50%; top: calc(50% + 34px); width: 26px; height: 26px; margin-left: -13px; border: 3px solid var(--border); border-top-color: var(--accent); border-radius: 50%; animation: ssr-spin .8s linear infinite; }
+.js #ssr { position: fixed; inset: 0; z-index: 9999; max-width: none; margin: 0; padding: 0; background: var(--bg) url(/logo.png) center calc(50% - 28px) / 180px auto no-repeat; }
+.js #ssr > * { display: none !important; }
+.js #ssr::after { content: ""; position: absolute; left: 50%; top: calc(50% + 34px); width: 26px; height: 26px; margin-left: -13px; border: 3px solid var(--border); border-top-color: var(--accent); border-radius: 50%; animation: ssr-spin .8s linear infinite; }
 @keyframes ssr-spin { to { transform: rotate(360deg); } }
 .ssr { max-width: 1080px; margin: 0 auto; padding: 24px 16px 48px; line-height: 1.6; }
 .ssr header.ssr-top { display: flex; align-items: center; gap: 16px; padding: 8px 0 16px; border-bottom: 1px solid var(--border); margin-bottom: 20px; }
