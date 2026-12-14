@@ -271,6 +271,8 @@ export default function MapView(props: MapViewProps) {
     const onAttribClick = (e: MouseEvent) => { if ((e.target as Element | null)?.closest?.('.maplibregl-ctrl-attrib-button')) attribUserOpened = true; };
     box.addEventListener('click', onAttribClick, true);
     m.on('styledata', collapseAttrib);
+    // Đang mở mà chạm lên bản đồ → đóng lại (trên màn hẹp nút ⓘ có thể nằm sát la bàn)
+    m.on('click', () => { attribUserOpened = false; collapseAttrib(); });
     m.on('idle', collapseAttrib);
 
     m.on('load', () => {

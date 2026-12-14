@@ -1120,3 +1120,5 @@ a.ct-item:hover { border-color: var(--accent); transform: translateY(-1px); tran
   .analysis-panel.picking > :not(.analysis-pickbar) { display: none; }
   .analysis-panel.picking .analysis-pickbar { display: flex; align-items: center; gap: 10px; padding: 6px 6px 6px 14px; font-weight: 600; color: #111; }
 }
+/* Ghi nguồn bản đồ đang mở: nổi trên la bàn (.navdial z-index 4) để nút ⓘ luôn bấm được để đóng */
+.map-wrap .maplibregl-ctrl-bottom-right:has(.maplibregl-compact-show) { z-index: 5; }
