@@ -61,8 +61,10 @@ const ld = JSON.stringify(graph)
     <link rel="canonical" href={canonical} />
     <meta name="robots" content={noindex ? 'noindex, nofollow' : 'index, follow, max-image-preview:large, max-snippet:-1'} />
     <meta name="theme-color" content="#23883f" />
-    <link rel="icon" href="/favicon.png" type="image/png" />
-    <link rel="apple-touch-icon" href="/logo.png" />
+    <link rel="icon" href="/favicon.ico" sizes="48x48" />
+    <link rel="icon" href="/favicon.png" type="image/png" sizes="64x64" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/site.webmanifest" />
     <link rel="alternate" type="text/plain" title="Tóm tắt cho AI (llms.txt)" href="/llms.txt" />
     <link rel="alternate" type="application/rss+xml" title={`Tin tức ${SITE_NAME}`} href="/rss.xml" />
     <meta property="og:site_name" content={SITE_NAME} />
