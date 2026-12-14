@@ -1099,3 +1099,6 @@ a.ct-item:hover { border-color: var(--accent); transform: translateY(-1px); tran
   .topbar > a:not(.logo) { flex-shrink: 0; padding: 6px 6px; font-size: 13px; white-space: nowrap; }
   .topbar > a.logo { margin-right: auto; }
 }
+@media (max-width: 370px) {
+  .topbar > a:not(.logo) { padding: 6px 4px; }
+}
