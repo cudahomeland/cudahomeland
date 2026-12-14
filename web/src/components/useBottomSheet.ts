@@ -74,6 +74,8 @@ export function useBottomSheet(enabled: boolean, container: RefObject<HTMLElemen
         el.dataset.dragged = fromHandle && Math.abs(lastY - startY) > 6 ? '1' : '';
         const h = el.getBoundingClientRect().height;
         let next: SheetSnap;
+        // Giữ tay đứng yên > 100 ms trước khi nhấc → không tính là vuốt nhanh
+        if (performance.now() - lastT > 100) vel = 0;
         if (Math.abs(vel) > 0.5) {
           // Vuốt nhanh → sang nấc kế tiếp theo hướng vuốt
           const i = ORDER.indexOf(snapRef.current);
@@ -114,7 +116,7 @@ export function useBottomSheet(enabled: boolean, container: RefObject<HTMLElemen
     };
   }, [enabled, sheet, apply, heightOf]);
 
-  // Bấm thanh kéo: thu nhỏ ⇄ nửa màn hình (toàn màn hình → nửa)
+  // Bấm thanh kéo: thu nhỏ → nửa → toàn màn hình → nửa
   const toggle = useCallback(() => {
     const el = sheet.current;
     if (el?.dataset.dragged) { el.dataset.dragged = ''; return; } // vừa kéo xong, không tính là bấm
