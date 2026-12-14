@@ -35,6 +35,13 @@ export async function api<T>(path: string, init: { method?: string; body?: unkno
 /** Tải file lên (multipart). Có tiến độ % qua XMLHttpRequest. */
 /** Bản vẽ tải lên được xử lý ngay trên trình duyệt (DXF → GeoJSON, PDF → ảnh, ảnh → bản hiển thị) rồi gửi kèm. */
 const DRAWING_UPLOAD = /^\/admin\/projects\/[0-9a-f-]{36}\/files$/i;
+/**
+ * File gốc + kết quả xử lý vượt mức này → gửi làm hai lần (file gốc, rồi kết quả qua /admin/files/:id/artifacts).
+ * Worker API đọc cả yêu cầu vào bộ nhớ (giới hạn 128 MB/Worker); một yêu cầu ~60 MB (PDF A0 20 MB + ảnh dựng)
+ * làm Worker vượt bộ nhớ và trình duyệt báo "Không kết nối được máy chủ API".
+ */
+const SPLIT_UPLOAD_BYTES = 30 * 1024 * 1024;
+const blobBytes = (f: FormData) => [...f.values()].reduce((n, v) => n + (v instanceof Blob ? v.size : 0), 0);
 
 /** onStatus: thông báo từng bước xử lý bản vẽ trên trình duyệt (trước khi gửi), null khi bắt đầu gửi. */
 export async function upload<T>(path: string, form: FormData, onProgress?: (pct: number) => void, onStatus?: (msg: string | null) => void): Promise<T> {
@@ -45,6 +52,22 @@ export async function upload<T>(path: string, form: FormData, onProgress?: (pct:
     if (kind) {
       onProgress?.(0);
       const out = await processFile(file, kind, { onProgress: onStatus }).finally(() => onStatus?.(null));
+      if (file.size + blobBytes(out) > SPLIT_UPLOAD_BYTES) {
+        // 1) File gốc (máy chủ để "chờ xử lý") → 2) giữ quyền xử lý để tab nền không xử lý lại → 3) gửi kết quả
+        const created = await sendForm<{ id: string; duplicateOf?: unknown }>(path, form, onProgress);
+        onStatus?.('Đang gửi kết quả xử lý…');
+        onProgress?.(0);
+        try {
+          await fetch(`${BASE}/admin/files/${created.id}/claim`, { method: 'POST', credentials: 'include' });
+          const done = await sendForm<Record<string, unknown>>(`/admin/files/${created.id}/artifacts`, out, onProgress);
+          return { ...done, duplicateOf: created.duplicateOf ?? null } as T;
+        } catch (e) {
+          throw new ApiError((e as ApiError).status ?? 0,
+            `Đã lưu file gốc nhưng chưa gửi được kết quả xử lý (${(e as Error).message}). Trang quản trị sẽ tự xử lý lại sau ít phút.`);
+        } finally {
+          onStatus?.(null);
+        }
+      }
       out.forEach((v, k) => form.set(k, v));
     }
   } else if (file instanceof File) {

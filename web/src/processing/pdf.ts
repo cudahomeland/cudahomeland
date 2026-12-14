@@ -15,6 +15,8 @@ const MAX_SIDE = 8000;
 /** Trình duyệt giới hạn diện tích canvas (Chrome ~268 MP, Safari ~16 MP trên iOS) → để an toàn */
 const MAX_PIXELS = 64_000_000;
 const THUMB_SIDE = 360;
+/** PNG trang PDF lớn hơn mức này (bản vẽ có ảnh màu/nét dày đặc) → dùng JPEG chất lượng cao cho nhẹ yêu cầu tải lên */
+const LARGE_PNG_BYTES = 16 * 1024 * 1024;
 export const MAX_PDF_THUMBS = 200;
 
 export interface PdfRender {
@@ -91,6 +93,10 @@ export async function pdfToPng(data: ArrayBuffer, opts: { page?: number; thumbs?
 
     opts.onProgress?.(`Đang dựng trang ${pageNo} của file PDF (bản vẽ CAD lớn có thể mất 1–2 phút)…`);
     const main = await render(pageNo, MAX_SIDE, TARGET_DPI, 'image/png');
+    if (main.blob.size > LARGE_PNG_BYTES) {
+      const jpg = await encode(main.canvas, 'image/jpeg', 0.92).catch(() => null);
+      if (jpg && jpg.size < main.blob.size) main.blob = jpg;
+    }
     const thumbs: Blob[] = [];
     if (opts.thumbs) {
       const n = Math.min(doc.numPages, MAX_PDF_THUMBS);
