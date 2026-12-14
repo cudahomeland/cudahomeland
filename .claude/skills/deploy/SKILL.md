@@ -23,7 +23,7 @@ Giữ danh sách việc (update_plan) theo các bước dưới. Chỉ deploy kh
 3. Build thử:
    - API: `cargo check --target wasm32-unknown-unknown --release` trong `cloudflare/api` (PATH cần `%USERPROFILE%\.cargo\bin`).
    - Web: `npx tsc --noEmit` trong `cloudflare/web`.
-4. Nếu phiên **CUDA Homeland website e2e tests** chưa test các thay đổi này (xem skill ban-giao), nói rõ với người dùng rằng bản này chưa qua e2e trước khi deploy.
+4. Nếu các thay đổi chưa chạy e2e (xem skill ban-giao bước 1), nói rõ với người dùng rằng bản này chưa qua e2e trước khi deploy.
 
 ## 2. Migration D1 (chỉ khi có migration mới)
 
@@ -68,8 +68,8 @@ DNS nhà mạng có thể chậm: kiểm tra bằng `curl --resolve cudahomeland
 - Xoá cache edge khi cần: `npx cf cache purge -z cudahomeland.vn --body "{\"purge_everything\":true}" -f` (hoặc `{"prefixes":["cudahomeland.vn/api/v1/layers/<id>/"]}` để chỉ xoá tile một lớp; thử `--dry-run` trước).
 - **Không** đăng nhập production bằng tài khoản mẫu và không tạo/sửa/xoá dữ liệu thật để thử.
 
-## 6. Báo cáo và nhờ phiên e2e kiểm tra production
+## 6. Tự kiểm tra production và báo cáo
 
-1. Nhắn phiên **CUDA Homeland website e2e tests** (SendMessage): version ID API/web, danh sách thay đổi, yêu cầu chạy smoke test **chỉ đọc** trên `https://cudahomeland.vn` (không đăng nhập, không ghi dữ liệu), báo lại lỗi.
+1. Tự smoke test **chỉ đọc** trên `https://cudahomeland.vn` bằng trình duyệt built-in (không đăng nhập, không ghi dữ liệu): các trang/chức năng vừa đổi, khổ điện thoại 360/375/390 khi có đổi giao diện, desktop không đổi. Không nhờ phiên khác.
 2. Báo người dùng: version ID, link, kết quả kiểm tra, việc còn lại.
 3. Bản lỗi → rollback: `npx wrangler rollback` trong `api/` (API) hoặc `npx cf` lệnh rollback của Worker `vreg-web` (tìm bằng `cf cli search "rollback worker deployment"`). Hỏi người dùng trước khi rollback.

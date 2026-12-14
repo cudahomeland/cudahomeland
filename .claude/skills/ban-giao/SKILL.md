@@ -1,6 +1,6 @@
 ---
 name: ban-giao
-description: Quy trình bàn giao sau khi xong một phần việc của bản Cloudflare (Rust Worker + Astro) — gửi phiên "CUDA Homeland website e2e tests" review và viết e2e, sửa lỗi được báo, chạy local để test, tự commit + push lên GitHub (repo cudahomeland), rồi hỏi người dùng đã test chưa và có deploy lên Cloudflare không. Dùng khi người dùng nói "bàn giao", "xong rồi gửi review", "/ban-giao", hoặc khi vừa hoàn thành một tính năng/sửa lỗi trong thư mục cloudflare/.
+description: Quy trình bàn giao sau khi xong một phần việc của bản Cloudflare (Rust Worker + Astro) — tự review, tự viết/chạy e2e Playwright, sửa lỗi, chạy local để test, tự commit + push lên GitHub (repo cudahomeland), rồi hỏi người dùng có deploy lên Cloudflare không. Dùng khi người dùng nói "bàn giao", "xong rồi", "/ban-giao", hoặc khi vừa hoàn thành một tính năng/sửa lỗi trong thư mục cloudflare/.
 ---
 
 # Bàn giao bản Cloudflare
@@ -10,21 +10,18 @@ description: Quy trình bàn giao sau khi xong một phần việc của bản C
 
 Giữ danh sách việc (update_plan) theo đúng 4 bước dưới đây. Trả lời người dùng bằng tiếng Việt.
 
-## 1. Gửi phiên e2e review và viết test
+## 1. Tự review và viết test (không nhờ phiên khác)
 
-1. Tìm phiên review: `ListAgents`, chọn phiên có tên chứa "e2e" (hiện là **CUDA Homeland website e2e tests**). Không tìm thấy → báo người dùng và dừng bước này.
-2. Soạn tin (SendMessage tới đúng tên phiên) gồm:
-   - Phạm vi thay đổi: `git -C cloudflare status --short` và `git -C cloudflare diff --stat` (so với commit gần nhất), tóm tắt các module/route/trang mới.
-   - Cách chạy local (xem bước 3) và tài khoản thử: chỉ nói tạo bằng `tools/create-admin.mjs`, **không** gửi mật khẩu thật.
-   - Điểm cần chú ý khi review (thay đổi rủi ro, hạn chế đã biết).
-   - Yêu cầu: review mã, viết/cập nhật e2e trong `cloudflare/e2e/` theo `e2e/PLAN.md`, chạy test, **gửi lại danh sách lỗi** (file:dòng, cách tái hiện). Nhắc phiên review không sửa `api/src` hay `web/src` — phiên build sửa.
-3. Kết thúc lượt và chờ phiên kia trả lời (thông báo tự đến; không poll, không tự đoán kết quả).
+Người dùng yêu cầu (2026-12-14): **không** gửi việc sang phiên "CUDA Homeland website e2e tests" nữa — tự làm để đỡ mất thời gian.
 
-## 2. Sửa lỗi được báo
+1. Tự review diff: `git -C cloudflare diff`; soát lỗi logic, thứ tự CSS (luật @media phải đặt SAU luật gốc), desktop không bị ảnh hưởng.
+2. Viết/cập nhật e2e trong `cloudflare/e2e/tests/` (API: `tests/api/`, trình duyệt: `tests/browser/`; giao diện điện thoại gom ở `bottom-sheet.spec.ts`, `analysis-mobile.spec.ts`). Thay đổi UI điện thoại: kiểm ở 360/375/390 (isMobile, hasTouch) và desktop 1366.
+3. Chạy test liên quan: trong `cloudflare/e2e` — `npx playwright test tests/browser/<file>.spec.ts` (chạy nền nếu > 2 phút). Tự dựng API 8788 + web 4322, không đụng dev server 8787/4321.
 
-- Kiểm chứng từng lỗi trước khi sửa (đọc mã / tái hiện). Lỗi không đúng → trả lời phiên review lý do.
-- Sau khi sửa: `cargo check --target wasm32-unknown-unknown --release` trong `cloudflare/api` (PATH cần `%USERPROFILE%\.cargo\bin`), `npx tsc --noEmit` và `npm run build` trong `cloudflare/web`.
-- Gửi lại phiên review danh sách đã sửa để chạy lại e2e; lặp tới khi phiên review báo đạt (hoặc chỉ còn lỗi người dùng cần quyết định).
+## 2. Sửa lỗi
+
+- Test đỏ → kiểm chứng lỗi thật hay test sai, sửa rồi chạy lại tới khi đạt.
+- Sau khi sửa: `cargo check --target wasm32-unknown-unknown --release` trong `cloudflare/api` (PATH cần `%USERPROFILE%.cargoin`), `npx tsc --noEmit` trong `cloudflare/web`.
 
 ## 3. Chạy local để test
 
@@ -39,4 +36,4 @@ Giữ danh sách việc (update_plan) theo đúng 4 bước dưới đây. Trả
 1. `git -C cloudflare add -A` (kiểm tra không có `.dev.vars`, `.env`, `tools/out/`, `public/cesium` – đã có trong `.gitignore`), commit message tiếng Việt mô tả thay đổi, kết thúc bằng dòng attribution theo nhắc nhở hệ thống.
 2. `git -C cloudflare push origin main`. Push lỗi (xác thực, xung đột) → báo nguyên văn lỗi, không force-push.
 3. Kết thúc bằng **một câu hỏi** cho người dùng: đã test trên local chưa, có deploy lên Cloudflare không (AskUserQuestion: "Đã test, deploy luôn" / "Chưa, để mình test" / "Không deploy").
-4. Chỉ khi người dùng đồng ý deploy: làm theo skill **deploy** (`.claude/skills/deploy/SKILL.md`): migration, API rồi web, kiểm tra sau deploy, nhờ phiên e2e smoke test production ở chế độ chỉ đọc.
+4. Chỉ khi người dùng đồng ý deploy: làm theo skill **deploy** (`.claude/skills/deploy/SKILL.md`): migration, API rồi web, kiểm tra sau deploy và tự smoke test production ở chế độ chỉ đọc.
