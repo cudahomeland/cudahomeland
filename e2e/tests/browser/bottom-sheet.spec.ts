@@ -51,7 +51,7 @@ async function expectSnap(page: Page, snap: 'peek' | 'half' | 'full') {
 }
 
 /** Vuốt dọc bằng cảm ứng: từ y0 tới y1 trong ms mili-giây, chia đều steps bước */
-async function swipe(page: Page, x: number, y0: number, y1: number, { ms = 600, steps = 12 } = {}) {
+async function swipe(page: Page, x: number, y0: number, y1: number, { ms = 600, steps = 12, hold = 0 } = {}) {
   const cdp = await page.context().newCDPSession(page);
   const pt = (y: number) => [{ x, y, id: 1 }];
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: pt(y0) });
@@ -59,6 +59,8 @@ async function swipe(page: Page, x: number, y0: number, y1: number, { ms = 600, 
     // Vuốt nhanh: gửi liền các bước, không chờ từng lệnh CDP (mỗi lệnh mất vài chục ms → vận tốc sai)
     await Promise.all(Array.from({ length: steps }, (_, i) =>
       cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: pt(y0 + ((y1 - y0) * (i + 1)) / steps) })));
+    // Giữ tay đứng yên (không có touchmove) trước khi nhấc
+    if (hold) await page.waitForTimeout(hold);
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
     await cdp.detach();
     return;
@@ -135,6 +137,21 @@ test.describe('Điện thoại 375×812', () => {
     await expectSnap(page, 'half');
     p = await contentPoint(page);
     await swipe(page, p.x, p.y, p.y - 60, { ms: 50, steps: 3 });
+    await expectSnap(page, 'full');
+  });
+
+  test('kéo nhanh rồi giữ tay 200 ms mới nhấc: về nấc gần nhất, không tính là vuốt nhanh', async ({ page }) => {
+    // half → kéo lên 120 px (gần half hơn full) → phải ở lại half
+    let p = await contentPoint(page);
+    await swipe(page, p.x, p.y, p.y - 120, { ms: 50, steps: 3, hold: 200 });
+    await expectSnap(page, 'half');
+    // half → kéo xuống 80 px (gần half hơn peek) → vẫn half
+    p = await contentPoint(page);
+    await swipe(page, p.x, p.y, p.y + 80, { ms: 50, steps: 3, hold: 200 });
+    await expectSnap(page, 'half');
+    // Đối chứng: cùng cú kéo lên nhưng nhấc tay ngay → vuốt nhanh → full
+    p = await contentPoint(page);
+    await swipe(page, p.x, p.y, p.y - 120, { ms: 50, steps: 3 });
     await expectSnap(page, 'full');
   });
 
