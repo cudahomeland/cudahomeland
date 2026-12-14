@@ -20,6 +20,7 @@ import type { Map as MlMap } from 'maplibre-gl';
 import type { Basemap } from '@/lib/imagery';
 import type { SceneOverlay, ScenePick } from '@/components/scene/Scene3D';
 import type { PanoramaDetail } from '@/components/scene/PanoramaViewer';
+import { useBottomSheet } from '@/components/useBottomSheet';
 
 // 3D/360 chỉ tải khi người dùng bật chế độ (CesiumJS/Marzipano khá nặng)
 const Scene3D = dynamic(() => import('@/components/scene/Scene3D'), { ssr: false });
@@ -112,6 +113,14 @@ export default function HomePage() {
     on(); q.addEventListener('change', on);
     return () => q.removeEventListener('change', on);
   }, []);
+  // Điện thoại: danh sách là bottom sheet kéo lên/xuống (kiểu Google Maps)
+  const mainRef = useRef<HTMLDivElement>(null);
+  const sheetRef = useRef<HTMLElement>(null);
+  const sheet = useBottomSheet(narrow, mainRef, sheetRef);
+  const setSheet = sheet.setSnap;
+  // Mở thẻ sản phẩm → thu sheet để thấy bản đồ; chọn dự án → hiện nửa màn hình
+  useEffect(() => { if (narrow && card) setSheet('peek'); }, [narrow, card, setSheet]);
+  useEffect(() => { if (narrow && selectedId) setSheet('half'); }, [narrow, selectedId, setSheet]);
   const onOpenProperty = useCallback((id: string) => { setCard(id); setAnalysis(false); }, []);
   const closeCard = useCallback(() => setCard(null), []);
   /** Bấm sản phẩm / khối lô ở 3D → mở thẻ thông tin sản phẩm giống như 2D */
@@ -292,8 +301,9 @@ export default function HomePage() {
         <a href="/admin" className="tb-next">Đăng nhập</a>
       </header>
 
-      <div className={`main${collapsed ? ' collapsed' : ''}`}>
-        <aside className="sidebar" hidden={collapsed}>
+      <div ref={mainRef} className={`main${collapsed && !narrow ? ' collapsed' : ''}${narrow ? ` has-sheet sheet-${sheet.snap}` : ''}`}>
+        <aside ref={sheetRef} className="sidebar" hidden={collapsed && !narrow}>
+          {narrow && <button type="button" className="sheet-handle" aria-label="Kéo lên để xem thêm, kéo xuống để thu nhỏ" onClick={sheet.toggle}><span /></button>}
           {error && <p className="notice">{error}</p>}
 
           {project ? (

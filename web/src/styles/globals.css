@@ -1073,3 +1073,20 @@ a.ct-item:hover { border-color: var(--accent); transform: translateY(-1px); tran
 .ssr dl.facts dd { margin: 0; font-weight: 600; }
 .ssr .ssr-loading { color: var(--muted); font-size: 13px; }
 .ssr article img { max-width: 100%; height: auto; }
+
+/* ---------- Điện thoại: danh sách dạng bottom sheet (kiểu Google Maps) ---------- */
+/* Chiều cao màn hình thật trên điện thoại (trừ thanh công cụ trình duyệt) */
+@supports (height: 100dvh) { .app { height: 100dvh; } }
+.main.has-sheet { display: block; position: relative; --sheet-h: 45%; }
+/* Bản đồ co lại phía trên sheet tới nửa màn hình; sheet cao hơn thì phủ lên bản đồ */
+.main.has-sheet .map-wrap { position: absolute; left: 0; right: 0; top: 0; bottom: min(var(--sheet-h), 50%); transition: bottom .25s ease; }
+.main.has-sheet .sidebar { position: absolute; left: 0; right: 0; bottom: 0; height: var(--sheet-h); z-index: 7;
+  padding-top: 0; border: 0; border-radius: 16px 16px 0 0; box-shadow: 0 -4px 16px rgba(0,0,0,.18);
+  overscroll-behavior: contain; transition: height .25s ease; }
+.main.has-sheet .sidebar.dragging, .main.has-sheet:has(.sidebar.dragging) .map-wrap { transition: none; }
+.main.sheet-peek .sidebar { overflow: hidden; }
+.main.has-sheet .toggle { display: none; }
+.sheet-handle { position: sticky; top: 0; z-index: 2; display: flex; justify-content: center; align-items: center; width: calc(100% + 24px);
+  height: 26px; margin: 0 -12px 4px; padding: 0; border: 0; background: var(--panel); cursor: grab; touch-action: none; }
+.sheet-handle span { width: 40px; height: 5px; border-radius: 3px; background: #cbd5e1; }
+.sheet-handle:focus-visible span { background: var(--accent); }
