@@ -45,7 +45,18 @@ async function postJSONForm(url: string, form: FormData) {
   return r.json();
 }
 
-export async function buildLayerTiles(job: TileJob, onProgress?: (msg: string) => void): Promise<number> {
+/** Ảnh gốc đã tải sẵn (khi chạy trong Web Worker: luồng chính tải và đo kích thước – Worker không có Image). */
+export interface TileSource { blob: Blob; size: { width: number; height: number } }
+
+export async function loadTileSource(job: TileJob, onProgress?: (msg: string) => void): Promise<TileSource> {
+  onProgress?.('Đang tải ảnh gốc…');
+  const imgRes = await fetch(job.imageUrl, { credentials: 'same-origin' });
+  if (!imgRes.ok) throw new Error('Không tải được ảnh của lớp');
+  const blob = await imgRes.blob();
+  return { blob, size: await imageSize(blob) };
+}
+
+export async function buildLayerTiles(job: TileJob, onProgress?: (msg: string) => void, src?: TileSource): Promise<number> {
   if (job.coordinates?.length !== 4) throw new Error('Lớp ảnh thiếu toạ độ 4 góc');
   const clipRes = await fetch(`/api/v1/admin/projects/${job.projectId}/clip-area`, { credentials: 'same-origin' });
   if (!clipRes.ok) throw new Error('Không lấy được vùng hiển thị của dự án');
@@ -53,11 +64,7 @@ export async function buildLayerTiles(job: TileJob, onProgress?: (msg: string) =
   if (clip.clipKey !== job.clipKey) throw new Error('Ranh giới dự án vừa thay đổi – sẽ dựng lại ở lượt sau');
   const polys = polygonsOf(clip.area);
 
-  onProgress?.('Đang tải ảnh gốc…');
-  const imgRes = await fetch(job.imageUrl, { credentials: 'same-origin' });
-  if (!imgRes.ok) throw new Error('Không tải được ảnh của lớp');
-  const blob = await imgRes.blob();
-  const size = await imageSize(blob);
+  const { blob, size } = src ?? (await loadTileSource(job, onProgress));
   const W = job.width || size.width;
   const H = job.height || size.height;
   const base = await decodeScaled(blob, MAX_DECODE_SIDE, size).catch(() => decodeScaled(blob, FALLBACK_DECODE_SIDE, size));

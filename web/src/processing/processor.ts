@@ -1,7 +1,31 @@
 // Bộ xử lý nền trong khu quản trị: khi có file "chờ xử lý" (xử lý lại, đổi trang PDF, tải lên bị gián đoạn)
 // hoặc lớp ảnh chưa có tile (vừa công bố, khôi phục, đổi ranh giới dự án), tab quản trị đang mở sẽ tự xử lý.
 import { kindOf, processFile, type FileKind } from './process';
-import { buildLayerTiles, type TileJob } from './tiles';
+import { buildLayerTiles, loadTileSource, type TileJob } from './tiles';
+
+/**
+ * Dựng tile trong Web Worker: vẽ + nén WebP hàng nghìn ô trên luồng chính làm trang quản trị đơ
+ * (Chrome báo "Trang không phản hồi"), nhất là khi đang xử lý bản vẽ tải lên cùng lúc.
+ * Trình duyệt không có OffscreenCanvas/Worker module → dựng trên luồng chính như trước.
+ */
+async function buildTilesOffThread(job: TileJob, onProgress: (m: string) => void): Promise<number> {
+  const src = await loadTileSource(job, onProgress);
+  if (typeof Worker === 'undefined' || typeof OffscreenCanvas === 'undefined') return buildLayerTiles(job, onProgress, src);
+  const w = new Worker(new URL('./tiles.worker.ts', import.meta.url), { type: 'module' });
+  try {
+    return await new Promise<number>((ok, fail) => {
+      w.onmessage = (e: MessageEvent<{ type: string; n?: number; m?: string }>) => {
+        if (e.data.type === 'progress') onProgress(e.data.m ?? '');
+        else if (e.data.type === 'done') ok(e.data.n ?? 0);
+        else fail(new Error(e.data.m || 'Lỗi dựng tile'));
+      };
+      w.onerror = (e) => fail(new Error(e.message || 'Không chạy được luồng dựng tile'));
+      w.postMessage({ job, src });
+    });
+  } finally {
+    w.terminate();
+  }
+}
 
 const POLL_MS = 15_000;
 
@@ -67,7 +91,7 @@ async function tick(): Promise<boolean> {
     const layers = (await get<TileJob[]>('/api/v1/admin/layers/tile-queue')) ?? [];
     for (const l of layers) {
       try {
-        const n = await buildLayerTiles(l, (m) => status(`Lớp ảnh quy hoạch: ${m}`));
+        const n = await buildTilesOffThread(l, (m) => status(`Lớp ảnh quy hoạch: ${m}`));
         status(`Đã dựng xong ${n} tile cho lớp ảnh`);
         window.dispatchEvent(new CustomEvent('vreg:tiles-built', { detail: { layerId: l.layerId } }));
       } catch (e) {

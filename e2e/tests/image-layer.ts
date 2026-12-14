@@ -9,7 +9,8 @@ export type ImageLayer = { layerId: string; fileId: string; clipKey: string; pro
 const W = 2000, H = 1500;
 const WEST = 105.825, EAST = 105.835, NORTH = 21.0285, SOUTH = 21.0215;
 
-export async function createImageLayer(f: Fixtures, visibility: 'public' | 'private' = 'public'): Promise<ImageLayer> {
+/** image: ảnh gốc thật (PNG đúng kích thước W×H) thay cho PNG 1×1 – để trình duyệt dựng tile thật. */
+export async function createImageLayer(f: Fixtures, visibility: 'public' | 'private' = 'public', image?: Buffer): Promise<ImageLayer> {
   const gis = await login(f.users.gis.email);
   const admin = await login(f.users.admin.email);
   const projectId = f.projects.pub;
@@ -17,7 +18,7 @@ export async function createImageLayer(f: Fixtures, visibility: 'public' | 'priv
     gis.post(`${P}/admin/projects/${projectId}/files`, {
       multipart: {
         // nội dung khác nhau mỗi lần để không bị coi là trùng file
-        file: { name: `quy-hoach-${uniq()}.png`, mimeType: 'image/png', buffer: Buffer.concat([PNG_1x1, Buffer.from(uniq())]) },
+        file: { name: `quy-hoach-${uniq()}.png`, mimeType: 'image/png', buffer: image ?? Buffer.concat([PNG_1x1, Buffer.from(uniq())]) },
         status: 'ready',
         metadata: JSON.stringify({ width: W, height: H }),
         display: { name: 'display.png', mimeType: 'image/png', buffer: PNG_1x1 },
