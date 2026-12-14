@@ -241,8 +241,8 @@ for (const width of [360, 375, 390]) {
       expect(bar.right).toBeLessThanOrEqual(width);
       // Nếu nội dung thanh đầu trang dài hơn màn hình thì phải tự cuộn bên trong
       if (bar.sw > bar.cw) expect(['auto', 'scroll']).toContain(bar.overflowX);
-      if (width >= 375) {
-        // Từ 375px: mọi liên kết trên thanh đầu trang hiện đủ, không phải cuộn
+      {
+        // Từ 360px: mọi liên kết trên thanh đầu trang hiện đủ, không phải cuộn
         const links = await page.locator('header.topbar > a').evaluateAll((as) => as
           .filter((a) => getComputedStyle(a).display !== 'none')
           .map((a) => ({ t: a.textContent?.trim(), r: Math.round(a.getBoundingClientRect().right) })));
