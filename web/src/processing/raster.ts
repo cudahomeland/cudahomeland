@@ -32,6 +32,15 @@ export async function encode(c: Canvas2D, type: 'image/jpeg' | 'image/png' | 'im
 
 /** Kích thước ảnh đã xoay theo EXIF (trình duyệt hiện đại tự áp hướng ảnh). */
 export async function imageSize(blob: Blob): Promise<{ width: number; height: number }> {
+  if (typeof Image === 'undefined') {
+    // Trong Web Worker (không có Image): giải mã để lấy kích thước rồi giải phóng ngay
+    const bmp = await createImageBitmap(blob, { imageOrientation: 'from-image' }).catch(() => {
+      throw new Error('Không đọc được ảnh (file hỏng hoặc không phải JPG/PNG hợp lệ)');
+    });
+    const size = { width: bmp.width, height: bmp.height };
+    bmp.close();
+    return size;
+  }
   const url = URL.createObjectURL(blob);
   try {
     const img = new Image();

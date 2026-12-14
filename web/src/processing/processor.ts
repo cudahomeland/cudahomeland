@@ -1,6 +1,6 @@
 // Bộ xử lý nền trong khu quản trị: khi có file "chờ xử lý" (xử lý lại, đổi trang PDF, tải lên bị gián đoạn)
 // hoặc lớp ảnh chưa có tile (vừa công bố, khôi phục, đổi ranh giới dự án), tab quản trị đang mở sẽ tự xử lý.
-import { kindOf, processFile, type FileKind } from './process';
+import { kindOf, processFileOffThread, type FileKind } from './process';
 import { buildLayerTiles, loadTileSource, type TileJob } from './tiles';
 
 /**
@@ -95,7 +95,7 @@ export async function processQueued(f: QueuedFile): Promise<void> {
     form.set('error', 'Không tải được file gốc để xử lý');
   } else {
     const thumbs = Number((f.metadata as { pageThumbs?: number })?.pageThumbs ?? 0);
-    form = await processFile(await orig.blob(), kind, { pdfPage: f.pdfPage || 1, pdfThumbsDone: thumbs > 0 ? thumbs : undefined, onProgress: label });
+    form = await processFileOffThread(await orig.blob(), kind, { pdfPage: f.pdfPage || 1, pdfThumbsDone: thumbs > 0 ? thumbs : undefined, onProgress: label });
   }
   label('gửi kết quả…');
   await fetch(`/api/v1/admin/files/${f.id}/artifacts`, { method: 'POST', body: form, credentials: 'same-origin' });

@@ -70,3 +70,39 @@ export async function processFile(blob: Blob, kind: FileKind, opts: ProcessOptio
     return out;
   }
 }
+
+/**
+ * Xử lý bản vẽ trong Web Worker riêng: pdf.js đọc + vẽ bản vẽ CAD hàng triệu nét, tạo ảnh hiển thị/ảnh nhỏ
+ * đều ngoài luồng chính → trang quản trị không bị "Trang không phản hồi" dù file nặng.
+ * Trình duyệt không có Worker module/OffscreenCanvas → xử lý trên luồng chính như trước.
+ */
+export async function processFileOffThread(blob: Blob, kind: FileKind, opts: ProcessOptions = {}): Promise<FormData> {
+  if (typeof Worker === 'undefined' || typeof OffscreenCanvas === 'undefined') return processFile(blob, kind, opts);
+  const { onProgress, ...rest } = opts;
+  const w = new Worker(new URL('./process.worker.ts', import.meta.url), { type: 'module' });
+  try {
+    const entries = await new Promise<[string, FormDataEntryValue][]>((ok, fail) => {
+      w.onmessage = (e: MessageEvent<{ type?: string; m?: string; entries?: [string, FormDataEntryValue][] }>) => {
+        if (e.data.type === 'progress') onProgress?.(e.data.m ?? '');
+        else if (e.data.type === 'done') ok(e.data.entries ?? []);
+        else if (e.data.type === 'error') fail(new Error(e.data.m || 'Lỗi xử lý bản vẽ'));
+        // Tin nhắn khác: pdf.js trong worker có thể dùng chung kênh – bỏ qua
+      };
+      w.onerror = (e) => fail(new Error(e.message || 'Không chạy được luồng xử lý bản vẽ'));
+      w.postMessage({ blob, kind, opts: rest });
+    });
+    const form = new FormData();
+    for (const [k, v] of entries) {
+      if (v instanceof File) form.set(k, v, v.name);
+      else form.set(k, v);
+    }
+    return form;
+  } catch (e) {
+    const out = new FormData();
+    out.set('status', 'failed');
+    out.set('error', `Không xử lý được bản vẽ trên trình duyệt (${(e as Error).message}). Hãy đóng bớt tab rồi thử lại.`);
+    return out;
+  } finally {
+    w.terminate();
+  }
+}

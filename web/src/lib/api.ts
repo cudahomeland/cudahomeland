@@ -47,7 +47,7 @@ const blobBytes = (f: FormData) => [...f.values()].reduce((n, v) => n + (v insta
 export async function upload<T>(path: string, form: FormData, onProgress?: (pct: number) => void, onStatus?: (msg: string | null) => void): Promise<T> {
   const file = form.get('file');
   if (DRAWING_UPLOAD.test(path) && file instanceof File) {
-    const { kindOf, processFile } = await import('@/processing/process');
+    const { kindOf, processFileOffThread } = await import('@/processing/process');
     const kind = kindOf(file.name);
     if (kind) {
       // Tạm dừng xử lý nền (dựng tile lớp ảnh…) để tab không hết bộ nhớ khi dựng bản vẽ lớn
@@ -56,7 +56,7 @@ export async function upload<T>(path: string, form: FormData, onProgress?: (pct:
       await bg.beginForegroundWork();
       try {
         onProgress?.(0);
-        const out = await processFile(file, kind, { onProgress: onStatus }).finally(() => onStatus?.(null));
+        const out = await processFileOffThread(file, kind, { onProgress: onStatus }).finally(() => onStatus?.(null));
         if (file.size + blobBytes(out) > SPLIT_UPLOAD_BYTES) {
           // 1) File gốc (máy chủ để "chờ xử lý") → 2) giữ quyền xử lý để tab nền không xử lý lại → 3) gửi kết quả
           const created = await sendForm<{ id: string; duplicateOf?: unknown }>(path, form, onProgress);

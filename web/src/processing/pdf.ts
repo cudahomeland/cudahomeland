@@ -49,6 +49,8 @@ export async function pdfToPng(data: ArrayBuffer, opts: { page?: number; thumbs?
     standardFontDataUrl: '/pdfjs/standard_fonts/',
     cMapUrl: '/pdfjs/cmaps/',
     cMapPacked: true,
+    // Trong Web Worker không có document.fonts → vẽ chữ bằng đường nét (kết quả như nhau trên ảnh)
+    disableFontFace: typeof document === 'undefined',
   });
   let doc: pdfjs.PDFDocumentProxy;
   try {
