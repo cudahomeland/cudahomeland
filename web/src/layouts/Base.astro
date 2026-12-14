@@ -53,6 +53,8 @@ const ld = JSON.stringify(graph)
 <html lang="vi">
   <head>
     <meta charset="utf-8" />
+    <!-- Có JS: che nội dung tĩnh (#ssr, dành cho máy tìm kiếm) bằng màn hình chờ tới khi ứng dụng sẵn sàng; quá 12 s vẫn chưa xong thì hiện lại -->
+    <script is:inline>document.documentElement.classList.add("js");setTimeout(function(){if(document.getElementById("ssr"))document.documentElement.classList.remove("js")},12000)</script>
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>{fullTitle}</title>
     <meta name="description" content={description} />
