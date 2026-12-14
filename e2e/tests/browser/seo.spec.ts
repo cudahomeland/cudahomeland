@@ -96,6 +96,33 @@ test('bật JavaScript: tiêu đề chứa mã không được thực thi (XSS)'
   await expect(page.getByText('</script>', { exact: false }).first()).toBeVisible();
 });
 
+test.describe('Màn hình chờ che nội dung SSR khi có JavaScript', () => {
+  // Chặn mã island để màn hình chờ đứng yên: kiểm tra được CSS che #ssr mà không phụ thuộc tốc độ mạng
+  const blockIslands = (page: import('@playwright/test').Page) =>
+    page.route(/\.(m?js|tsx?|jsx)(\?|$)/, (r) => r.abort());
+
+  for (const path of ['/', '/tin-tuc', '/tai-lieu', '/lien-he']) {
+    test(`${path}: chưa mount thì không lộ nội dung #ssr, quá 12 s thì hiện lại`, async ({ page }) => {
+      await page.clock.install();
+      await blockIslands(page);
+      await page.goto(path);
+      const ssr = page.locator('#ssr');
+      await expect(ssr).toHaveCount(1);
+      // Nội dung SEO vẫn nằm trong DOM…
+      expect((await ssr.textContent())!.trim().length).toBeGreaterThan(20);
+      // …nhưng không con nào của #ssr được hiện (kể cả luật CSS cụ thể hơn như `.ssr header.ssr-top`)
+      const shown = await ssr.evaluate((s) => [...s.querySelectorAll('*')]
+        .filter((e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden'; })
+        .map((e) => `${e.tagName.toLowerCase()}.${e.className}`));
+      expect(shown, 'phần tử SSR lộ ra dưới màn hình chờ').toEqual([]);
+      // Hết 12 s mà island chưa thay #ssr → bỏ màn hình chờ, hiện lại nội dung tĩnh
+      await page.clock.runFor(12_500);
+      await expect(page.locator('html')).not.toHaveClass(/\bjs\b/);
+      await expect(ssr.locator('h1').first()).toBeVisible();
+    });
+  }
+});
+
 test.describe('Tệp cho máy đọc', () => {
   test('sitemap.xml liệt kê tin + sản phẩm công khai, không có dự án nội bộ', async ({ request }) => {
     const r = await request.get('/sitemap.xml');
