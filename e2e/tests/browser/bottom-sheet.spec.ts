@@ -1,0 +1,221 @@
+// Trang chủ trên điện thoại: danh sách dạng bottom sheet 3 nấc (peek 88px · half 45% · full H-8).
+// Vuốt bằng sự kiện cảm ứng thật (CDP Input.dispatchTouchEvent), không giả lập bằng chuột.
+import { expect, test, type Page } from '@playwright/test';
+import { API_URL } from '../../env';
+import { P, fixtures, login, ok, uniq } from '../../helpers';
+
+let projectId: string;
+let propertyId: string | undefined;
+let projectName: string;
+
+test.beforeAll(async () => {
+  const f = fixtures();
+  projectId = f.projects.pub;
+  const admin = await login(f.users.admin.email, API_URL);
+  // Đủ sản phẩm để danh sách trong sheet dài hơn màn hình (kiểm tra cuộn ở nấc full)
+  for (let i = 0; i < 8; i++) {
+    const p = await ok(admin.post(`${P}/admin/projects/${projectId}/properties`, {
+      data: { code: uniq('SHEET-'), location: [105.832 + i * 0.0003, 21.027], price: 2_900_000_000 + i * 1e8, areaM2: 75 },
+    }), 201);
+    await ok(admin.post(`${P}/admin/properties/${p.id}/publish`));
+    propertyId ??= p.id;
+  }
+  projectName = (await ok(admin.get(`${P}/projects/${projectId}`))).name;
+  await admin.dispose();
+});
+
+const SHEET = '.main.has-sheet .sidebar';
+const PEEK = 88;
+
+/** Kích thước hiện tại: chiều cao vùng .main, chiều cao và mép trên của sheet */
+async function geo(page: Page) {
+  return page.evaluate((sel) => {
+    const main = document.querySelector('.main') as HTMLElement;
+    const s = document.querySelector(sel) as HTMLElement;
+    const r = s.getBoundingClientRect();
+    const box = (q: string) => { const e = document.querySelector(q); if (!e || (e as HTMLElement).hidden) return null; const b = e.getBoundingClientRect(); return { top: b.top, bottom: b.bottom }; };
+    return {
+      H: main.clientHeight, h: r.height, top: r.top, scrollTop: s.scrollTop, scrollMax: s.scrollHeight - s.clientHeight,
+      snap: /sheet-(peek|half|full)/.exec(main.className)?.[1], mapBottom: (document.querySelector('.map-wrap') as HTMLElement).getBoundingClientRect().bottom,
+      basemaps: box('.basemaps'), dial: box('.navdial'),
+    };
+  }, SHEET);
+}
+
+const expected = (snap: string, H: number) => (snap === 'peek' ? PEEK : snap === 'half' ? Math.round(H * 0.45) : H - 8);
+
+/** Chờ sheet dừng ở nấc (class + chiều cao sau hiệu ứng .25s) */
+async function expectSnap(page: Page, snap: 'peek' | 'half' | 'full') {
+  await expect(page.locator('.main')).toHaveClass(new RegExp(`sheet-${snap}`));
+  await expect.poll(async () => { const g = await geo(page); return Math.abs(g.h - expected(snap, g.H)); }, { message: `sheet chưa về nấc ${snap}` }).toBeLessThanOrEqual(1);
+}
+
+/** Vuốt dọc bằng cảm ứng: từ y0 tới y1 trong ms mili-giây, chia đều steps bước */
+async function swipe(page: Page, x: number, y0: number, y1: number, { ms = 600, steps = 12 } = {}) {
+  const cdp = await page.context().newCDPSession(page);
+  const pt = (y: number) => [{ x, y, id: 1 }];
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: pt(y0) });
+  if (ms < 100) {
+    // Vuốt nhanh: gửi liền các bước, không chờ từng lệnh CDP (mỗi lệnh mất vài chục ms → vận tốc sai)
+    await Promise.all(Array.from({ length: steps }, (_, i) =>
+      cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: pt(y0 + ((y1 - y0) * (i + 1)) / steps) })));
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await cdp.detach();
+    return;
+  }
+  for (let i = 1; i <= steps; i++) {
+    await page.waitForTimeout(ms / steps);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: pt(y0 + ((y1 - y0) * i) / steps) });
+  }
+  // Dừng một chút trước khi nhấc tay để vuốt chậm không bị tính là vuốt nhanh
+  if (ms >= 300) {
+    await page.waitForTimeout(120);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: pt(y1) });
+  }
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await cdp.detach();
+}
+
+/** Toạ độ một điểm trên nội dung sheet (dưới thanh kéo) */
+async function contentPoint(page: Page, below = 60) {
+  const g = await geo(page);
+  return { x: 187, y: Math.min(g.top + below, 800) };
+}
+
+test.describe('Điện thoại 375×812', () => {
+  test.use({ viewport: { width: 375, height: 812 }, hasTouch: true, isMobile: true });
+
+  test.beforeEach(async ({ page }) => {
+    await page.goto('/');
+    await expect(page.locator('.sheet-handle')).toBeVisible({ timeout: 30_000 });
+    await expectSnap(page, 'half');
+  });
+
+  test('mở trang: nấc half, bản đồ co lại phía trên sheet, nút nền và la bàn nằm trên mép sheet', async ({ page }) => {
+    const g = await geo(page);
+    expect(Math.abs(g.mapBottom - g.top)).toBeLessThanOrEqual(1);
+    expect(g.basemaps!.bottom).toBeLessThanOrEqual(g.top);
+    expect(g.dial!.bottom).toBeLessThanOrEqual(g.top);
+    // Không có thanh cuộn ngang
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  });
+
+  test('bấm thanh kéo: half → full → half', async ({ page }) => {
+    await page.locator('.sheet-handle').tap();
+    await expectSnap(page, 'full');
+    await page.locator('.sheet-handle').tap();
+    await expectSnap(page, 'half');
+  });
+
+  test('vuốt chậm trên nội dung: lên → full, xuống → half, xuống tiếp → peek; ở peek nút nền và la bàn vẫn trên mép sheet', async ({ page }) => {
+    let p = await contentPoint(page);
+    await swipe(page, p.x, p.y, p.y - 280);
+    await expectSnap(page, 'full');
+    p = await contentPoint(page);
+    await swipe(page, p.x, p.y, p.y + 330);
+    await expectSnap(page, 'half');
+    p = await contentPoint(page, 40);
+    await swipe(page, p.x, p.y, p.y + 260);
+    await expectSnap(page, 'peek');
+    const g = await geo(page);
+    expect(Math.abs(g.mapBottom - g.top)).toBeLessThanOrEqual(1);
+    expect(g.basemaps!.bottom).toBeLessThanOrEqual(g.top);
+    expect(g.dial!.bottom).toBeLessThanOrEqual(g.top);
+    // Bấm thanh kéo ở peek → half
+    await page.locator('.sheet-handle').tap();
+    await expectSnap(page, 'half');
+  });
+
+  test('vuốt nhanh một đoạn ngắn: sang nấc kế bên theo hướng vuốt', async ({ page }) => {
+    let p = await contentPoint(page);
+    await swipe(page, p.x, p.y, p.y + 60, { ms: 50, steps: 3 });
+    await expectSnap(page, 'peek');
+    p = await contentPoint(page, 30);
+    await swipe(page, p.x, p.y, p.y - 60, { ms: 50, steps: 3 });
+    await expectSnap(page, 'half');
+    p = await contentPoint(page);
+    await swipe(page, p.x, p.y, p.y - 60, { ms: 50, steps: 3 });
+    await expectSnap(page, 'full');
+  });
+
+  test('kéo bằng thanh kéo (cảm ứng) rồi bấm thanh kéo: lần bấm sau vẫn có tác dụng', async ({ page }) => {
+    const hb = (await page.locator('.sheet-handle').boundingBox())!;
+    await swipe(page, hb.x + hb.width / 2, hb.y + hb.height / 2, hb.y + hb.height / 2 - 280);
+    await expectSnap(page, 'full');
+    await page.locator('.sheet-handle').tap();
+    await expectSnap(page, 'half');
+  });
+
+  test('chọn dự án (từ nấc full) → half', async ({ page }) => {
+    // Ô tìm kiếm bị ẩn trên điện thoại: mở dự án qua liên kết, quay về danh sách (bản đồ đang ở vùng dự án),
+    // kéo lên full rồi chọn lại dự án
+    await page.goto(`/?project=${projectId}`);
+    await page.locator(`${SHEET} button.back`).tap();
+    const proj = page.locator(`${SHEET} button.project`, { hasText: projectName }).first();
+    await expect(proj).toBeVisible({ timeout: 15_000 });
+    await page.locator('.sheet-handle').tap();
+    await expectSnap(page, 'full');
+    await proj.tap();
+    await expect(page.locator(`${SHEET} .project-title`)).toBeVisible();
+    await expectSnap(page, 'half');
+  });
+});
+
+test.describe('Điện thoại 375×812 – trong dự án', () => {
+  test.use({ viewport: { width: 375, height: 812 }, hasTouch: true, isMobile: true });
+
+  test('ở full: vuốt lên cuộn nội dung, sheet không thu; vuốt xuống khi chưa ở đầu chỉ cuộn; ở đầu kéo xuống mới thu', async ({ page }) => {
+    await page.goto(`/?project=${projectId}`);
+    await expect(page.locator(`${SHEET} .project-title`)).toBeVisible({ timeout: 30_000 });
+    await expectSnap(page, 'half');
+    await page.locator('.sheet-handle').tap();
+    await expectSnap(page, 'full');
+    await expect(page.locator(`${SHEET} .prop-card`).nth(7)).toBeAttached({ timeout: 15_000 });
+    let g = await geo(page);
+    expect(g.scrollMax, 'nội dung dự án phải dài hơn sheet để kiểm tra cuộn').toBeGreaterThan(150);
+    // Vuốt lên: cuộn nội dung
+    await swipe(page, 187, 600, 300);
+    await expect.poll(async () => (await geo(page)).scrollTop).toBeGreaterThan(50);
+    await expectSnap(page, 'full');
+    // Vuốt xuống ngắn khi chưa ở đầu: chỉ cuộn ngược, sheet vẫn full
+    g = await geo(page);
+    await swipe(page, 187, 300, 340);
+    await expectSnap(page, 'full');
+    expect((await geo(page)).scrollTop).toBeLessThan(g.scrollTop);
+    // Cuộn hẳn về đầu rồi kéo xuống → thu lại
+    await page.locator(SHEET).evaluate((s) => { s.scrollTop = 0; });
+    await swipe(page, 187, 200, 560);
+    await expect(page.locator('.main')).not.toHaveClass(/sheet-full/);
+  });
+
+  test('mở thẻ sản phẩm từ danh sách → peek, thẻ hiện trên bản đồ', async ({ page }) => {
+    await page.goto(`/?project=${projectId}`);
+    await expect(page.locator(`${SHEET} .project-title`)).toBeVisible({ timeout: 30_000 });
+    await page.locator('.sheet-handle').tap();
+    await expectSnap(page, 'full');
+    const item = page.locator(`${SHEET} .prop-card`).first();
+    await expect(item).toBeVisible({ timeout: 15_000 });
+    await item.tap();
+    await expect(page.locator('.pcard')).toBeVisible();
+    await expectSnap(page, 'peek');
+  });
+
+  test('liên kết ?project=&property= mở thẻ sản phẩm ở nấc peek', async ({ page }) => {
+    await page.goto(`/?project=${projectId}&property=${propertyId}`);
+    await expect(page.locator('.pcard')).toBeVisible({ timeout: 30_000 });
+    await expectSnap(page, 'peek');
+  });
+});
+
+test.describe('Máy tính', () => {
+  test.use({ viewport: { width: 1366, height: 800 } });
+
+  test('không có bottom sheet: không có .sheet-handle, không có biến --sheet-h', async ({ page }) => {
+    await page.goto('/');
+    // Trang chủ trên máy tính mở với danh sách thu gọn; chờ ứng dụng mount xong
+    await expect(page.locator('.navdial')).toBeVisible({ timeout: 30_000 });
+    await expect(page.locator('.sheet-handle')).toHaveCount(0);
+    await expect(page.locator('.main')).not.toHaveClass(/has-sheet/);
+    expect(await page.locator('.main').evaluate((m) => m.style.getPropertyValue('--sheet-h'))).toBe('');
+  });
+});
