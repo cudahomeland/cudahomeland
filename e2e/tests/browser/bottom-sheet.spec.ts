@@ -22,6 +22,20 @@ test.beforeAll(async () => {
   }
   projectName = (await ok(admin.get(`${P}/projects/${projectId}`))).name;
   await admin.dispose();
+
+  // Danh mục quy hoạch công khai có lớp đã công bố → trang chủ hiện nút "Quy hoạch"
+  const su = await login(f.users.super.email, API_URL);
+  const cat = await ok(su.post(`${P}/admin/projects`, {
+    data: { code: uniq('QH-'), name: `Quy hoạch E2E ${uniq()}`, kind: 'planning', status: 'published', visibility: 'public', lng: 105.83, lat: 21.025 },
+  }), 201);
+  for (const title of ['Quy hoạch sử dụng đất E2E', 'Quy hoạch giao thông E2E']) {
+    const l = await ok(su.post(`${P}/admin/projects/${cat.id}/layers`, { data: { title, layerType: 'geojson', visibility: 'public' } }), 201);
+    await ok(su.put(`${P}/admin/layers/${l.id}/features`, { data: { geojson: { type: 'FeatureCollection', features: [
+      { type: 'Feature', properties: { name: title }, geometry: { type: 'Polygon', coordinates: [[[105.82, 21.02], [105.84, 21.02], [105.84, 21.03], [105.82, 21.03], [105.82, 21.02]]] } },
+    ] } } }));
+    await ok(su.post(`${P}/admin/layers/${l.id}/publish`));
+  }
+  await su.dispose();
 });
 
 const SHEET = '.main.has-sheet .sidebar';
@@ -256,6 +270,25 @@ for (const width of [360, 375, 390]) {
       expect(r.tools.t - r.map.t).toBeLessThanOrEqual(12);
       expect(overlap(r.tools, r.zoom), `.map-tools đè nút zoom ${JSON.stringify(r)}`).toBe(false);
       expect(r.tools.r).toBeLessThanOrEqual(width);
+
+      // Mở "Quy hoạch": bảng lớp quy hoạch nằm trọn trong màn hình (trước đây tràn khỏi mép trái)
+      await page.locator('.planning-menu > button.map-tool').tap();
+      const panel = page.locator('.planning-panel');
+      await expect(panel).toBeVisible();
+      const pr = await panel.evaluate((e) => {
+        const b = e.getBoundingClientRect(); const s = getComputedStyle(e);
+        return { l: b.left, r: b.right, t: b.top, b: b.bottom, w: b.width, maxH: parseFloat(s.maxHeight), vh: innerHeight,
+          sheetTop: document.querySelector('.main.has-sheet .sidebar')!.getBoundingClientRect().top };
+      });
+      expect(pr.l, 'bảng Quy hoạch tràn mép trái').toBeGreaterThanOrEqual(0);
+      expect(pr.r, 'bảng Quy hoạch tràn mép phải').toBeLessThanOrEqual(width);
+      expect(pr.b, 'bảng Quy hoạch tràn mép dưới').toBeLessThanOrEqual(pr.vh);
+      expect(pr.w).toBeLessThanOrEqual(Math.min(290, width - 24));
+      // Dù nhiều lớp (cao tới max-height) bảng vẫn không chui xuống dưới sheet (sheet z-index cao hơn sẽ che mất)
+      expect(pr.t + pr.maxH, `bảng Quy hoạch cao tối đa tới ${Math.round(pr.t + pr.maxH)}px, mép sheet ở ${Math.round(pr.sheetTop)}px`).toBeLessThanOrEqual(pr.sheetTop);
+      // Bấm lại thì đóng
+      await page.locator('.planning-menu > button.map-tool').tap();
+      await expect(panel).toBeHidden();
       {
         // Từ 360px: mọi liên kết trên thanh đầu trang hiện đủ, không phải cuộn
         const links = await page.locator('header.topbar > a').evaluateAll((as) => as
@@ -279,5 +312,11 @@ test.describe('Máy tính', () => {
     expect(await page.locator('.main').evaluate((m) => m.style.getPropertyValue('--sheet-h'))).toBe('');
     // Nút Quy hoạch/Phân tích giữ vị trí cũ trên máy tính (top 12px, cách phải 52px)
     expect(await page.locator('.map-tools').evaluate((e) => { const s = getComputedStyle(e); return [s.top, s.right]; })).toEqual(['12px', '52px']);
+    // Bảng Quy hoạch trên máy tính vẫn canh phải theo nút (right: 0, rộng 290px)
+    await page.locator('.planning-menu > button.map-tool').click();
+    const panel = page.locator('.planning-panel');
+    await expect(panel).toBeVisible();
+    const s = await panel.evaluate((e) => { const c = getComputedStyle(e); const b = e.getBoundingClientRect(); const m = e.parentElement!.getBoundingClientRect(); return { right: c.right, width: c.width, alignedRight: Math.abs(b.right - m.right) < 1, inView: b.left >= 0 && b.right <= innerWidth }; });
+    expect(s).toEqual({ right: '0px', width: '290px', alignedRight: true, inView: true });
   });
 });
