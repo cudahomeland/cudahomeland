@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import type { PropertyDetail } from '@/shared/types';
-import { formatDistance, formatPriceVnd, nearestCityCenter } from '@/shared/map-core';
+import { formatPriceVnd } from '@/shared/map-core';
 import { DIRECTION_LABEL, fmtArea, fmtPrice, fmtRoadWidth, LOT_FEATURE_LABEL, LEGAL_STATUS_LABEL, PROPERTY_TYPE_LABEL, fmtViews, recordView, SaleBadge, TRANSACTION_TYPE_LABEL } from '@/lib/property';
 import { AgentBox, callOrCopy, DEFAULT_PHONE, phoneDigits, phoneShown } from './AgentContact';
 
@@ -69,7 +69,6 @@ export default function PropertyCard({ id, onClose, onPanorama }: Props) {
   const images = p?.media.filter((m) => m.kind === 'image') ?? [];
   const sale = p?.transactionType === 'sale';
   const ppm2 = p && sale && p.price && p.areaM2 ? p.price / p.areaM2 : null;
-  const landmark = p ? nearestCityCenter(p.location) : null;
   const lot: [string, string][] = p ? ([
     p.roadWidthM !== null ? ['Đường rộng', fmtRoadWidth(p.roadWidthM)] : null,
     p.direction ? ['Hướng nhà', DIRECTION_LABEL[p.direction]] : null,
@@ -115,9 +114,6 @@ export default function PropertyCard({ id, onClose, onPanorama }: Props) {
               <dl className="pcard-attrs">
                 {attrs.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{String(v)}</dd></div>)}
               </dl>
-            )}
-            {landmark && (
-              <p className="small muted">📍 {landmark.name} ~{formatDistance(landmark.distanceM)} (đường chim bay)</p>
             )}
 
             <div className="pcard-price">{fmtPrice(p.price, p.transactionType)}</div>
