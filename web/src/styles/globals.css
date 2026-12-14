@@ -1122,3 +1122,5 @@ a.ct-item:hover { border-color: var(--accent); transform: translateY(-1px); tran
 }
 /* Ghi nguồn bản đồ đang mở: nổi trên la bàn (.navdial z-index 4) để nút ⓘ luôn bấm được để đóng */
 .map-wrap .maplibregl-ctrl-bottom-right:has(.maplibregl-compact-show) { z-index: 5; }
+/* Điện thoại: ghi nguồn đang mở chừa chỗ cho nút Vệ tinh/Bản đồ bên trái (rộng ~135 px + lề) */
+.main.has-sheet .maplibregl-ctrl-attrib.maplibregl-compact-show { max-width: calc(100vw - 200px); }
