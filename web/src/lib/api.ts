@@ -61,13 +61,16 @@ export async function upload<T>(path: string, form: FormData, onProgress?: (pct:
         onProgress?.(0);
         const out = await processFileOffThread(file, kind, { onProgress: onStatus }).finally(() => onStatus?.(null));
         if (file.size + blobBytes(out) > SPLIT_UPLOAD_BYTES) {
-          // 1) File gốc gửi thô (máy chủ để "chờ xử lý") → 2) giữ quyền xử lý để tab nền không xử lý lại → 3) gửi kết quả
+          // 1) File gốc gửi từng phần (máy chủ để "chờ xử lý") → 2) giữ quyền xử lý để tab nền không xử lý lại → 3) gửi kết quả
           onStatus?.('Đang tính mã kiểm tra file…');
-          const qs = new URLSearchParams({ name: file.name, sha256: await sha256Hex(file) });
+          const sha256 = await sha256Hex(file);
           const replaces = form.get('replacesFileId');
-          if (typeof replaces === 'string' && replaces) qs.set('replacesFileId', replaces);
           onStatus?.(null);
-          const created = await send<{ id: string; duplicateOf?: unknown }>('PUT', `${path}/raw?${qs}`, file, onProgress);
+          const created = await sendChunked<{ id: string; duplicateOf?: unknown }>(`${path}/multipart`, file, {
+            start: { name: file.name },
+            partQuery: { name: file.name },
+            complete: { name: file.name, sha256, replacesFileId: typeof replaces === 'string' && replaces ? replaces : undefined },
+          }, onProgress);
           onStatus?.('Đang gửi kết quả xử lý…');
           onProgress?.(0);
           try {
@@ -99,6 +102,47 @@ export async function upload<T>(path: string, form: FormData, onProgress?: (pct:
   return sendForm<T>(path, form, onProgress);
 }
 
+/**
+ * Mỗi phần khi tải theo phần (R2 multipart: các phần trừ phần cuối bằng nhau, ≥ 5 MiB).
+ * Một yêu cầu 78 MB gửi liền vẫn bị cắt giữa chừng trên production; chia phần thì mỗi yêu cầu ngắn, lỗi mạng gửi lại phần đó.
+ */
+const PART_BYTES = 8 * 1024 * 1024;
+
+/**
+ * Tải một Blob theo phần: POST base[?startQuery] → {uploadId, fileId?} → PUT root/<n>?uploadId=… từng phần
+ * (thử lại tối đa 3 lần khi lỗi mạng/5xx) → POST root/complete. root = base/<fileId> nếu máy chủ cấp fileId.
+ */
+async function sendChunked<T>(
+  base: string,
+  blob: Blob,
+  opts: { start?: Record<string, unknown>; startQuery?: Record<string, string>; partQuery?: Record<string, string>; complete?: Record<string, unknown> },
+  onProgress?: (pct: number) => void,
+): Promise<T> {
+  const sq = opts.startQuery ? `?${new URLSearchParams(opts.startQuery)}` : '';
+  const s = await api<{ uploadId: string; fileId?: string }>(`${base}${sq}`, { method: 'POST', body: opts.start ?? {} });
+  const root = s.fileId ? `${base}/${s.fileId}` : base;
+  const n = Math.max(1, Math.ceil(blob.size / PART_BYTES));
+  const parts: { part: number; etag: string }[] = [];
+  for (let i = 0; i < n; i++) {
+    const chunk = blob.slice(i * PART_BYTES, Math.min(blob.size, (i + 1) * PART_BYTES), blob.type);
+    const qs = new URLSearchParams({ uploadId: s.uploadId, ...opts.partQuery });
+    for (let attempt = 1; ; attempt++) {
+      try {
+        parts.push(await send<{ part: number; etag: string }>('PUT', `${root}/${i + 1}?${qs}`, chunk,
+          (p) => onProgress?.(Math.min(99, Math.round(((i + p / 100) / n) * 100)))));
+        break;
+      } catch (e) {
+        const st = (e as ApiError).status ?? 0;
+        if (attempt >= 3 || (st >= 400 && st < 500)) throw e;
+        await new Promise((r) => setTimeout(r, 1500 * attempt));
+      }
+    }
+  }
+  const done = await api<T>(`${root}/complete`, { method: 'POST', body: { uploadId: s.uploadId, parts, ...opts.complete } });
+  onProgress?.(100);
+  return done;
+}
+
 /** Mã SHA-256 (hex) của file – máy chủ dùng để phát hiện file trùng khi file gốc gửi dạng thô. */
 async function sha256Hex(b: Blob): Promise<string> {
   const d = new Uint8Array(await crypto.subtle.digest('SHA-256', await b.arrayBuffer()));
@@ -115,7 +159,12 @@ export async function sendArtifacts<T>(fileId: string, out: FormData, onProgress
   const big = ['rendered', 'display', 'source'].filter((k) => { const v = out.get(k); return v instanceof Blob && v.size > STAGE_BYTES; });
   out.forEach((v, k) => { if (!big.includes(k)) rest.append(k, v); });
   for (const k of big) {
-    await send('PUT', `/admin/files/${fileId}/staged/${k}`, out.get(k) as Blob, onProgress);
+    const blob = out.get(k) as Blob;
+    if (blob.size > PART_BYTES) {
+      await sendChunked(`/admin/files/${fileId}/staged/${k}/multipart`, blob, { startQuery: { type: blob.type } }, onProgress);
+    } else {
+      await send('PUT', `/admin/files/${fileId}/staged/${k}`, blob, onProgress);
+    }
     staged.push(k);
   }
   if (staged.length) rest.set('staged', staged.join(','));

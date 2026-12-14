@@ -83,7 +83,7 @@ async fn handle(req: Request, env: Env, method: &str, path: &str) -> ApiResult<R
 /// Giới hạn tần suất ghi theo IP bằng Rate Limiting binding (bỏ qua nếu chưa khai báo).
 async fn rate_limit(c: &Ctx, method: &str, path: &str) -> ApiResult<()> {
     let upload = (method == "POST" || method == "PUT")
-        && ["files", "media", "models-3d", "panoramas", "import", "images", "avatar", "artifacts", "tiles", "staged"].iter().any(|k| path.split('/').any(|s| s == *k));
+        && ["files", "media", "models-3d", "panoramas", "import", "images", "avatar", "artifacts", "tiles", "staged", "multipart"].iter().any(|k| path.split('/').any(|s| s == *k));
     let binding = if upload { "UPLOAD_LIMITER" } else { "WRITE_LIMITER" };
     let Ok(limiter) = c.env.rate_limiter(binding) else { return Ok(()) };
     let key = format!("{binding}|{}", c.ip().unwrap_or_default());
@@ -243,6 +243,12 @@ async fn route(c: &mut Ctx, m: &str, s: &[&str]) -> ApiResult<Response> {
         ("POST", ["admin", "projects", id, "files"]) => files::upload(c, id).await,
         ("PUT", ["admin", "projects", id, "files", "raw"]) => files::upload_raw(c, id).await,
         ("PUT", ["admin", "files", id, "staged", name]) => files::stage_artifact(c, id, name).await,
+        ("POST", ["admin", "projects", id, "files", "multipart"]) => files::multipart_start(c, id).await,
+        ("PUT", ["admin", "projects", id, "files", "multipart", fid, part]) => files::multipart_part(c, id, fid, part).await,
+        ("POST", ["admin", "projects", id, "files", "multipart", fid, "complete"]) => files::multipart_complete(c, id, fid).await,
+        ("POST", ["admin", "files", id, "staged", name, "multipart"]) => files::staged_multipart_start(c, id, name).await,
+        ("PUT", ["admin", "files", id, "staged", name, "multipart", part]) => files::staged_multipart_part(c, id, name, part).await,
+        ("POST", ["admin", "files", id, "staged", name, "multipart", "complete"]) => files::staged_multipart_complete(c, id, name).await,
         ("GET", ["admin", "projects", id, "files"]) => files::list(c, id).await,
         ("GET", ["admin", "projects", id, "clip-area"]) => files::clip_area(c, id).await,
         ("GET", ["admin", "files", "queue"]) => files::queue(c).await,

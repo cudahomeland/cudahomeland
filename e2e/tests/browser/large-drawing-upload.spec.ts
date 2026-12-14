@@ -1,5 +1,5 @@
 // Tải bản vẽ PDF lớn qua giao diện quản trị: file gốc + kết quả xử lý > 30 MB → không gửi multipart lớn:
-// file gốc gửi thô (PUT …/files/raw, ghi luồng thẳng vào R2), ảnh kết quả lớn gửi thô từng cái (PUT …/staged/:name),
+// file gốc gửi theo phần 8 MB (R2 multipart; …/files/multipart), ảnh kết quả lớn gửi thô từng cái (PUT …/staged/:name),
 // phần còn lại qua /artifacts. Trước đây multipart 60–78 MB làm Worker API bị cắt kết nối
 // ("Không kết nối được máy chủ API").
 import { expect, test } from '@playwright/test';
@@ -32,13 +32,21 @@ test('PDF lớn: gửi file gốc rồi kết quả xử lý riêng, file sẵn 
   const up = files.find((x) => x.originalName === 'ban-ve-lon.pdf');
   const createdId = (up as unknown as { id: string }).id;
   for (const x of raw) {
-    if (x.path.endsWith('/files/raw') || x.path.includes(`/files/${createdId}/`)) posts.push(`${x.method} ${x.path.replace(/[0-9a-f-]{36}/g, ':id')}`);
+    if (x.path.endsWith('/files/multipart') || x.path.includes(`/${createdId}/`)) posts.push(`${x.method} ${x.path.replace(/[0-9a-f-]{36}/g, ':id')}`);
   }
-  expect(posts[0]).toBe('PUT /api/v1/admin/projects/:id/files/raw');
-  expect(posts[1]).toBe('POST /api/v1/admin/files/:id/claim');
-  expect(posts.at(-1)).toBe('POST /api/v1/admin/files/:id/artifacts');
-  expect(posts.slice(2, -1).length, posts.join(' | ')).toBeGreaterThan(0);
-  for (const s of posts.slice(2, -1)) expect(s).toMatch(/^PUT \/api\/v1\/admin\/files\/:id\/staged\/(rendered|display)$/);
+  const msg = posts.join(' | ');
+  // File gốc ~23 MB → 3 phần 8 MB: bắt đầu → các phần → ghép
+  expect(posts[0], msg).toBe('POST /api/v1/admin/projects/:id/files/multipart');
+  const parts = posts.filter((x) => /^PUT \/api\/v1\/admin\/projects\/:id\/files\/multipart\/:id\/\d+$/.test(x));
+  expect(parts.length, msg).toBe(Math.ceil(pdf.length / (8 * 1024 * 1024)));
+  const iComplete = posts.indexOf('POST /api/v1/admin/projects/:id/files/multipart/:id/complete');
+  const iClaim = posts.indexOf('POST /api/v1/admin/files/:id/claim');
+  expect(iComplete, msg).toBeGreaterThan(0);
+  expect(iClaim, msg).toBeGreaterThan(iComplete);
+  expect(posts.at(-1), msg).toBe('POST /api/v1/admin/files/:id/artifacts');
+  const staged = posts.slice(iClaim + 1, -1);
+  expect(staged.length, msg).toBeGreaterThan(0);
+  for (const x of staged) expect(x).toMatch(/^(PUT|POST) \/api\/v1\/admin\/files\/:id\/staged\/(rendered|display)(\/multipart(\/(\d+|complete))?)?$/);
 
   expect(up?.status).toBe('ready');
   expect(up?.metadata.pageThumbs).toBe(1);

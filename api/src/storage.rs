@@ -439,6 +439,17 @@ pub async fn read_form(c: &mut Ctx) -> ApiResult<worker::FormData> {
 /// File bản vẽ 78 MB gửi kiểu multipart làm Worker vượt giới hạn CPU/bộ nhớ (phải đọc + phân tích cả yêu cầu)
 /// → kết nối bị cắt giữa chừng, trình duyệt báo "Không kết nối được máy chủ API".
 pub async fn put_request_body(c: &mut Ctx, key: &str, content_type: &str, max_mb: f64) -> ApiResult<u64> {
+    let (len, out) = request_body_stream(c, max_mb)?;
+    c.bucket
+        .put(key, worker::Data::ReadableStream(out))
+        .http_metadata(HttpMetadata { content_type: Some(content_type.to_string()), ..Default::default() })
+        .execute()
+        .await?;
+    Ok(len)
+}
+
+/// Thân yêu cầu dạng luồng có độ dài biết trước (qua FixedLengthStream) – để ghi R2 (put / upload_part) không đệm.
+pub fn request_body_stream(c: &mut Ctx, max_mb: f64) -> ApiResult<(u64, worker::web_sys::ReadableStream)> {
     use worker::wasm_bindgen::JsCast;
     let len: u64 = c
         .req
@@ -460,12 +471,7 @@ pub async fn put_request_body(c: &mut Ctx, key: &str, content_type: &str, max_mb
     let pipe: worker::js_sys::Function =
         worker::js_sys::Reflect::get(&body, &"pipeThrough".into()).map_err(worker::Error::from)?.unchecked_into();
     let out: worker::web_sys::ReadableStream = pipe.call1(&body, &fixed).map_err(worker::Error::from)?.unchecked_into();
-    c.bucket
-        .put(key, worker::Data::ReadableStream(out))
-        .http_metadata(HttpMetadata { content_type: Some(content_type.to_string()), ..Default::default() })
-        .execute()
-        .await?;
-    Ok(len)
+    Ok((len, out))
 }
 
 /// `n` byte đầu của object (nhận diện định dạng sau khi ghi luồng).

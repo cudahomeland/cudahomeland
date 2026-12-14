@@ -255,7 +255,7 @@ pub async fn upload_raw(c: &mut Ctx, project_id: &str) -> ApiResult<Response> {
     let replaces = c.q("replacesFileId").filter(|s| !s.is_empty()).map(String::from);
     let (lineage, version) = lineage_of(c, project_id, replaces.as_deref()).await?;
     let id = new_id();
-    let key = format!("projects/{project_id}/files/{id}/original.{ftype}");
+    let key = original_key(project_id, &id, ftype);
     let size = storage::put_request_body(c, &key, mime, MAX_UPLOAD_MB).await?;
     let head = storage::head_bytes(&c.bucket, &key, 4096).await?;
     if let Err(e) = check_magic(&head, ftype, magic) {
@@ -264,6 +264,181 @@ pub async fn upload_raw(c: &mut Ctx, project_id: &str) -> ApiResult<Response> {
     }
     let up = NewFile { id: &id, project_id, key: &key, name: &name, ftype, mime, checksum: &checksum, size, lineage, version, replaces };
     register(c, &u, up, None).await
+}
+
+// ---------------------------------------------------------------- Tải theo từng phần (R2 multipart)
+//
+// Một yêu cầu 78 MB (kể cả gửi thô, ghi luồng) vẫn bị cắt giữa chừng trên production ("Không kết nối được máy chủ API"
+// ở ~40%). File lớn được chia phần ~8 MB: mỗi phần là một yêu cầu ngắn, lỗi thì trình duyệt gửi lại đúng phần đó.
+// Khoá R2 luôn do máy chủ dựng từ tham số đã kiểm tra quyền (không nhận khoá từ trình duyệt).
+
+/// Mỗi phần tối đa (R2: mọi phần trừ phần cuối phải bằng nhau và ≥ 5 MiB)
+const PART_MAX_MB: f64 = 16.0;
+const MAX_PARTS: u16 = 64;
+
+fn original_key(project_id: &str, file_id: &str, ftype: &str) -> String {
+    format!("projects/{project_id}/files/{file_id}/original.{ftype}")
+}
+
+/// Kiểm tra quyền + tên file → (loại, magic, mime, khoá R2) cho file gốc tải theo phần.
+async fn original_target(c: &mut Ctx, project_id: &str, file_id: &str, name: &str) -> ApiResult<(crate::auth::AuthUser, &'static str, Magic, &'static str, String)> {
+    let u = c.require("layer.manage")?;
+    if !is_uuid(project_id) || !is_uuid(file_id) {
+        return bad("Validation failed (uuid is expected)");
+    }
+    c.assert_access(&u, project_id).await?;
+    let Some((ftype, magic, mime)) = type_of_ext(&storage::ext_of(name)) else { return bad("Chỉ nhận file DXF, DWG, PDF, JPG hoặc PNG") };
+    let key = original_key(project_id, file_id, ftype);
+    Ok((u, ftype, magic, mime, key))
+}
+
+/// Khoá R2 + content-type của một kết quả xử lý lớn (file phải đang chờ xử lý).
+async fn staged_target(c: &mut Ctx, id: &str, name: &str) -> ApiResult<(String, &'static str)> {
+    c.require("layer.manage")?;
+    let row = load_scoped(c, id).await?;
+    if row.s("status") != "queued" && row.s("status") != "processing" {
+        return conflict("File không ở trạng thái chờ xử lý");
+    }
+    let ftype = row.s("file_type");
+    let (dest, ct) = match name {
+        "rendered" if ftype == "pdf" => ("rendered.png", ""),
+        "display" if is_raster(&ftype) => (display_name(&ftype), ""),
+        "source" if ftype == "dxf" => ("source.geojson", "application/geo+json"),
+        _ => return not_found("Không có loại kết quả này"),
+    };
+    Ok((sibling_key(&row.s("storage_key"), dest), ct))
+}
+
+fn parse_parts(body: &Value) -> ApiResult<Vec<worker::UploadedPart>> {
+    let Some(arr) = body["parts"].as_array().filter(|a| !a.is_empty() && a.len() <= MAX_PARTS as usize) else { return bad("Danh sách phần không hợp lệ") };
+    arr.iter()
+        .map(|p| match (p["part"].as_u64(), p["etag"].as_str()) {
+            (Some(n), Some(e)) if (1..=MAX_PARTS as u64).contains(&n) && !e.is_empty() && e.len() < 200 => Ok(worker::UploadedPart::new(n as u16, e.to_string())),
+            _ => bad("Danh sách phần không hợp lệ"),
+        })
+        .collect()
+}
+
+fn part_number(s: &str) -> ApiResult<u16> {
+    s.parse::<u16>().ok().filter(|n| (1..=MAX_PARTS).contains(n)).ok_or_else(|| ApiError::BadRequest("Số thứ tự phần không hợp lệ".into()))
+}
+
+fn upload_id_q(c: &Ctx) -> ApiResult<String> {
+    c.q("uploadId").filter(|s| !s.is_empty() && s.len() < 1024).map(String::from).ok_or_else(|| ApiError::BadRequest("Thiếu uploadId".into()))
+}
+
+/// POST /admin/projects/:id/files/multipart  {name} → {fileId, uploadId}
+pub async fn multipart_start(c: &mut Ctx, project_id: &str) -> ApiResult<Response> {
+    let body = c.body().await?;
+    let name = storage::safe_name(body["name"].as_str().unwrap_or(""));
+    let file_id = new_id();
+    let (_, _, _, mime, key) = original_target(c, project_id, &file_id, &name).await?;
+    let up = c.bucket.create_multipart_upload(key).http_metadata(worker::HttpMetadata { content_type: Some(mime.into()), ..Default::default() }).execute().await?;
+    json_status(&json!({ "fileId": file_id, "uploadId": up.upload_id().await }), 201)
+}
+
+/// PUT /admin/projects/:id/files/multipart/:fileId/:part?uploadId=&name=  (thân = dữ liệu phần)
+pub async fn multipart_part(c: &mut Ctx, project_id: &str, file_id: &str, part: &str) -> ApiResult<Response> {
+    let n = part_number(part)?;
+    let upload_id = upload_id_q(c)?;
+    let name = storage::safe_name(c.q("name").unwrap_or(""));
+    let (_, _, _, _, key) = original_target(c, project_id, file_id, &name).await?;
+    put_part(c, &key, &upload_id, n).await
+}
+
+/// POST /admin/projects/:id/files/multipart/:fileId/complete {uploadId, name, sha256, parts, replacesFileId?}
+pub async fn multipart_complete(c: &mut Ctx, project_id: &str, file_id: &str) -> ApiResult<Response> {
+    let body = c.body().await?;
+    let name = storage::safe_name(body["name"].as_str().unwrap_or(""));
+    let (u, ftype, magic, mime, key) = original_target(c, project_id, file_id, &name).await?;
+    let Some(upload_id) = body["uploadId"].as_str().filter(|s| !s.is_empty()) else { return bad("Thiếu uploadId") };
+    let Some(checksum) = body["sha256"].as_str().filter(|s| s.len() == 64 && s.chars().all(|ch| ch.is_ascii_hexdigit())).map(str::to_lowercase) else {
+        return bad("Thiếu mã kiểm tra sha256");
+    };
+    if first(&c.db, "SELECT id FROM map_files WHERE id = ?", &p![file_id]).await?.is_some() {
+        return conflict("File đã được tạo");
+    }
+    let parts = parse_parts(&body)?;
+    let replaces = body["replacesFileId"].as_str().filter(|s| !s.is_empty()).map(String::from);
+    let (lineage, version) = lineage_of(c, project_id, replaces.as_deref()).await?;
+    let obj = c.bucket.resume_multipart_upload(key.clone(), upload_id)?.complete(parts).await
+        .map_err(|e| ApiError::BadRequest(format!("Không ghép được các phần file đã tải ({e})")))?;
+    let size = obj.size() as u64;
+    let head = storage::head_bytes(&c.bucket, &key, 4096).await?;
+    if let Err(e) = check_magic(&head, ftype, magic) {
+        let _ = c.bucket.delete(&key).await;
+        return Err(e);
+    }
+    if size as f64 > MAX_UPLOAD_MB * 1024.0 * 1024.0 {
+        let _ = c.bucket.delete(&key).await;
+        return Err(ApiError::PayloadTooLarge(format!("File quá lớn (tối đa {MAX_UPLOAD_MB} MB)")));
+    }
+    let up = NewFile { id: file_id, project_id, key: &key, name: &name, ftype, mime, checksum: &checksum, size, lineage, version, replaces };
+    register(c, &u, up, None).await
+}
+
+/// POST /admin/files/:id/staged/:name/multipart → {uploadId}
+pub async fn staged_multipart_start(c: &mut Ctx, id: &str, name: &str) -> ApiResult<Response> {
+    let (key, ct) = staged_target(c, id, name).await?;
+    let ct = if ct.is_empty() { staged_image_type(c)? } else { ct };
+    let up = c.bucket.create_multipart_upload(key).http_metadata(worker::HttpMetadata { content_type: Some(ct.into()), ..Default::default() }).execute().await?;
+    json_status(&json!({ "uploadId": up.upload_id().await }), 201)
+}
+
+/// PUT /admin/files/:id/staged/:name/multipart/:part?uploadId=
+pub async fn staged_multipart_part(c: &mut Ctx, id: &str, name: &str, part: &str) -> ApiResult<Response> {
+    let n = part_number(part)?;
+    let upload_id = upload_id_q(c)?;
+    let (key, _) = staged_target(c, id, name).await?;
+    put_part(c, &key, &upload_id, n).await
+}
+
+/// POST /admin/files/:id/staged/:name/multipart/complete {uploadId, parts}
+pub async fn staged_multipart_complete(c: &mut Ctx, id: &str, name: &str) -> ApiResult<Response> {
+    let body = c.body().await?;
+    let (key, _) = staged_target(c, id, name).await?;
+    let Some(upload_id) = body["uploadId"].as_str().filter(|s| !s.is_empty()) else { return bad("Thiếu uploadId") };
+    let parts = parse_parts(&body)?;
+    c.bucket.resume_multipart_upload(key.clone(), upload_id)?.complete(parts).await
+        .map_err(|e| ApiError::BadRequest(format!("Không ghép được các phần file đã tải ({e})")))?;
+    check_staged(c, &key, name).await?;
+    json_ok(&json!({ "staged": name }))
+}
+
+/// Content-Type ảnh kết quả do trình duyệt khai (PNG/JPEG/WebP); nội dung được kiểm tra lại sau khi ghi.
+fn staged_image_type(c: &Ctx) -> ApiResult<&'static str> {
+    let ct = c.req.headers().get("content-type").ok().flatten().unwrap_or_default();
+    let ct = c.q("type").map(String::from).unwrap_or(ct);
+    match ct.split(';').next().unwrap_or("").trim() {
+        "image/png" => Ok("image/png"),
+        "image/jpeg" => Ok("image/jpeg"),
+        "image/webp" => Ok("image/webp"),
+        _ => bad("Ảnh phải là PNG, JPEG hoặc WebP"),
+    }
+}
+
+async fn put_part(c: &mut Ctx, key: &str, upload_id: &str, n: u16) -> ApiResult<Response> {
+    let (_, stream) = storage::request_body_stream(c, PART_MAX_MB)?;
+    let part = c.bucket.resume_multipart_upload(key.to_string(), upload_id.to_string())?
+        .upload_part(n, worker::Data::ReadableStream(stream)).await
+        .map_err(|e| ApiError::BadRequest(format!("Không lưu được phần {n} ({e})")))?;
+    json_ok(&json!({ "part": part.part_number(), "etag": part.etag() }))
+}
+
+/// Kết quả vừa ghi phải đúng định dạng (ảnh PNG/JPEG/WebP hoặc GeoJSON), sai thì xoá.
+async fn check_staged(c: &Ctx, key: &str, name: &str) -> ApiResult<()> {
+    let head = storage::head_bytes(&c.bucket, key, 200).await?;
+    let ok = if name == "source" {
+        let h = String::from_utf8_lossy(&head);
+        h.trim_start().starts_with('{') && h.contains("FeatureCollection")
+    } else {
+        matches!(storage::sniff(&head[..head.len().min(64)]), Some(Magic::Jpg | Magic::Png | Magic::Webp))
+    };
+    if !ok {
+        let _ = c.bucket.delete(key).await;
+        return bad("Nội dung kết quả xử lý không hợp lệ");
+    }
+    Ok(())
 }
 
 fn check_magic(head: &[u8], ftype: &str, magic: Magic) -> ApiResult<()> {
@@ -339,37 +514,10 @@ async fn register(c: &mut Ctx, u: &crate::auth::AuthUser, f: NewFile<'_>, form: 
 
 /// Gửi riêng một kết quả xử lý lớn (PUT, thân = dữ liệu thô) trước khi gọi /artifacts với staged=<tên,…>.
 pub async fn stage_artifact(c: &mut Ctx, id: &str, name: &str) -> ApiResult<Response> {
-    c.require("layer.manage")?;
-    let row = load_scoped(c, id).await?;
-    if row.s("status") != "queued" && row.s("status") != "processing" {
-        return conflict("File không ở trạng thái chờ xử lý");
-    }
-    let ftype = row.s("file_type");
-    let dest = match name {
-        "rendered" if ftype == "pdf" => "rendered.png",
-        "display" if is_raster(&ftype) => display_name(&ftype),
-        "source" if ftype == "dxf" => "source.geojson",
-        _ => return not_found("Không có loại kết quả này"),
-    };
-    let ct = c.req.headers().get("content-type").ok().flatten().unwrap_or_default();
-    let ct = match (name, ct.split(';').next().unwrap_or("").trim()) {
-        ("source", _) => "application/geo+json",
-        (_, m @ ("image/png" | "image/jpeg" | "image/webp")) => m,
-        _ => return bad("Ảnh phải là PNG, JPEG hoặc WebP"),
-    };
-    let key = sibling_key(&row.s("storage_key"), dest);
+    let (key, ct) = staged_target(c, id, name).await?;
+    let ct = if ct.is_empty() { staged_image_type(c)? } else { ct };
     storage::put_request_body(c, &key, ct, MAX_ARTIFACT_MB).await?;
-    let head = storage::head_bytes(&c.bucket, &key, 200).await?;
-    let ok = if name == "source" {
-        let h = String::from_utf8_lossy(&head);
-        h.trim_start().starts_with('{') && h.contains("FeatureCollection")
-    } else {
-        matches!(storage::sniff(&head[..head.len().min(64)]), Some(Magic::Jpg | Magic::Png | Magic::Webp))
-    };
-    if !ok {
-        let _ = c.bucket.delete(&key).await;
-        return bad("Nội dung kết quả xử lý không hợp lệ");
-    }
+    check_staged(c, &key, name).await?;
     json_ok(&json!({ "staged": name }))
 }
 
