@@ -223,6 +223,10 @@ test.describe('Điện thoại 375×812 – trong dự án', () => {
     await page.goto(`/?project=${projectId}&property=${propertyId}`);
     await expect(page.locator('.pcard')).toBeVisible({ timeout: 30_000 });
     await expectSnap(page, 'peek');
+    // Thẻ đã tải xong nội dung; không còn dòng khoảng cách tới trung tâm Hà Nội (bỏ ở a224abd)
+    await expect(page.locator('.pcard')).toContainText('Xem chi tiết', { timeout: 15_000 });
+    await expect(page.locator('.pcard')).not.toContainText('Trung tâm Hà Nội');
+    await expect(page.locator('.pcard')).not.toContainText('chim bay');
   });
 });
 
