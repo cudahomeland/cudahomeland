@@ -98,8 +98,10 @@ test.describe('Điện thoại 375×812', () => {
     expect(Math.abs(g.mapBottom - g.top)).toBeLessThanOrEqual(1);
     expect(g.basemaps!.bottom).toBeLessThanOrEqual(g.top);
     expect(g.dial!.bottom).toBeLessThanOrEqual(g.top);
-    // Không có thanh cuộn ngang
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    // Không có gì rộng hơn màn hình 375px. Với isMobile, nội dung tràn làm giãn layout viewport
+    // (innerWidth cũng tăng theo), nên phải so với chiều rộng thiết bị chứ không so với innerWidth
+    const w = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, iw: innerWidth }));
+    expect(w, 'trang rộng hơn màn hình điện thoại').toEqual({ sw: 375, iw: 375 });
   });
 
   test('bấm thanh kéo: half → full → half', async ({ page }) => {
@@ -223,6 +225,32 @@ test.describe('Điện thoại 375×812 – trong dự án', () => {
     await expectSnap(page, 'peek');
   });
 });
+
+// Thanh đầu trang không được làm giãn trang trên điện thoại (trước đây 375 → 406, trình duyệt thu nhỏ cả trang).
+// Với isMobile, nội dung tràn làm innerWidth giãn theo → so với chiều rộng thiết bị.
+for (const width of [360, 375, 390]) {
+  test.describe(`Chiều rộng trang chủ ${width}px`, () => {
+    test.use({ viewport: { width, height: 800 }, hasTouch: true, isMobile: true });
+
+    test('trang không rộng hơn màn hình; thanh đầu trang không làm giãn trang', async ({ page }) => {
+      await page.goto('/');
+      await expect(page.locator('.sheet-handle')).toBeVisible({ timeout: 30_000 });
+      const w = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, iw: innerWidth }));
+      expect(w, 'trang rộng hơn màn hình điện thoại').toEqual({ sw: width, iw: width });
+      const bar = await page.locator('header.topbar').evaluate((h) => ({ right: h.getBoundingClientRect().right, overflowX: getComputedStyle(h).overflowX, sw: h.scrollWidth, cw: h.clientWidth }));
+      expect(bar.right).toBeLessThanOrEqual(width);
+      // Nếu nội dung thanh đầu trang dài hơn màn hình thì phải tự cuộn bên trong
+      if (bar.sw > bar.cw) expect(['auto', 'scroll']).toContain(bar.overflowX);
+      if (width >= 375) {
+        // Từ 375px: mọi liên kết trên thanh đầu trang hiện đủ, không phải cuộn
+        const links = await page.locator('header.topbar > a').evaluateAll((as) => as
+          .filter((a) => getComputedStyle(a).display !== 'none')
+          .map((a) => ({ t: a.textContent?.trim(), r: Math.round(a.getBoundingClientRect().right) })));
+        for (const l of links) expect(l.r, `liên kết "${l.t}" bị cắt`).toBeLessThanOrEqual(width);
+      }
+    });
+  });
+}
 
 test.describe('Máy tính', () => {
   test.use({ viewport: { width: 1366, height: 800 } });
