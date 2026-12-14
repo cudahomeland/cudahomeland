@@ -300,6 +300,96 @@ for (const width of [360, 375, 390]) {
   });
 }
 
+// Dòng ghi nguồn bản đồ (attribution) trên điện thoại: thu gọn thành nút ⓘ, không che nút nền và la bàn
+const ATTRIB = '.map-wrap .maplibregl-ctrl-attrib';
+const attribState = (page: Page) => page.evaluate((sel) => {
+  const a = document.querySelector(sel) as HTMLElement;
+  const box = (e: Element | null) => { if (!e || (e as HTMLElement).hidden) return null; const b = e.getBoundingClientRect(); return b.width ? { l: b.left, r: b.right, t: b.top, b: b.bottom } : null; };
+  const inner = a.querySelector('.maplibregl-ctrl-attrib-inner') as HTMLElement;
+  return { open: a.classList.contains('maplibregl-compact-show'), compact: a.classList.contains('maplibregl-compact'),
+    h: a.getBoundingClientRect().height, textShown: !!inner && inner.getBoundingClientRect().width > 0 && getComputedStyle(inner).display !== 'none',
+    a: box(a), basemaps: box(document.querySelector('.basemaps')), dial: box(document.querySelector('.navdial')) };
+}, ATTRIB);
+type R = { l: number; r: number; t: number; b: number } | null;
+const hit = (x: R, y: R) => !!x && !!y && x.l < y.r && y.l < x.r && x.t < y.b && y.t < x.b;
+/** Điểm trên nút ⓘ mà chạm vào lại trúng phần tử khác (bị che). Nút tròn: tâm + 4 điểm trên trục, cách mép 6px */
+const attribButtonCovered = (page: Page) => page.evaluate((sel) => {
+  const b = document.querySelector(`${sel} .maplibregl-ctrl-attrib-button`)!.getBoundingClientRect();
+  const cx = (b.left + b.right) / 2, cy = (b.top + b.bottom) / 2;
+  const pts = [[cx, cy], [b.left + 6, cy], [b.right - 6, cy], [cx, b.top + 6], [cx, b.bottom - 6]];
+  return pts.filter(([x, y]) => !document.elementFromPoint(x, y)?.closest('.maplibregl-ctrl-attrib'))
+    .map(([x, y]) => { const e = document.elementFromPoint(x, y); return `${Math.round(x)},${Math.round(y)} → ${e?.tagName.toLowerCase()}.${e?.className}`; });
+}, ATTRIB);
+
+for (const width of [360, 375]) {
+  test.describe(`Ghi nguồn bản đồ ${width}px`, () => {
+    test.use({ viewport: { width, height: 800 }, hasTouch: true, isMobile: true });
+
+    test('ban đầu thu gọn, không đè nút nền / la bàn; bấm ⓘ thì mở và vẫn mở sau khi bản đồ idle / đổi nền; bấm lại thì đóng', async ({ page }) => {
+      await page.goto('/');
+      await expect(page.locator('.maplibregl-ctrl-zoom-in')).toBeVisible({ timeout: 30_000 });
+      await expect(page.locator(ATTRIB)).toHaveClass(/maplibregl-compact\b/);
+      // Bản đồ tải xong (idle) vẫn đóng
+      await expect.poll(async () => (await attribState(page)).open, { timeout: 10_000 }).toBe(false);
+      await page.waitForTimeout(1500);
+      let s = await attribState(page);
+      expect(s.open).toBe(false);
+      expect(s.textShown, 'chữ ghi nguồn vẫn hiện khi đóng').toBe(false);
+      expect(s.h).toBeLessThanOrEqual(30);
+      expect(hit(s.a, s.basemaps), `ghi nguồn đè nút Vệ tinh/Bản đồ ${JSON.stringify(s)}`).toBe(false);
+      // La bàn là hình tròn: so khung chữ nhật dễ báo nhầm → kiểm nút ⓘ bấm trúng được (không bị la bàn che)
+      expect(await attribButtonCovered(page), 'nút ⓘ (đang đóng) bị che').toEqual([]);
+
+      // Bấm ⓘ → mở, chữ hiện
+      await page.locator(`${ATTRIB} .maplibregl-ctrl-attrib-button`).tap();
+      await expect(page.locator(ATTRIB)).toHaveClass(/maplibregl-compact-show/);
+      expect((await attribState(page)).textShown).toBe(true);
+      // Bản đồ chạy lại (phóng to → idle) và đổi nền (styledata) → vẫn mở
+      await page.locator('.maplibregl-ctrl-zoom-in').tap();
+      await page.waitForTimeout(1500);
+      // Đang mở ghi nguồn vẫn phải đổi được nền (khối chữ không được phủ lên nút Vệ tinh/Bản đồ)
+      await page.locator('.basemaps button', { hasText: 'Bản đồ' }).tap({ timeout: 5_000 });
+      await page.waitForTimeout(2000);
+      await expect(page.locator(ATTRIB)).toHaveClass(/maplibregl-compact-show/);
+      await page.locator('.basemaps button', { hasText: 'Vệ tinh' }).tap();
+      await page.waitForTimeout(1500);
+      await expect(page.locator(ATTRIB)).toHaveClass(/maplibregl-compact-show/);
+
+      // Đang mở: nút ⓘ vẫn phải bấm được để đóng lại (không bị la bàn che)
+      expect(await attribButtonCovered(page), 'nút ⓘ (đang mở) bị che – không đóng lại được').toEqual([]);
+      // Bấm lại → đóng
+      await page.locator(`${ATTRIB} .maplibregl-ctrl-attrib-button`).tap({ timeout: 5_000 });
+      await expect(page.locator(ATTRIB)).not.toHaveClass(/maplibregl-compact-show/);
+      s = await attribState(page);
+      expect(s.textShown).toBe(false);
+
+      // Mở lại rồi chạm lên bản đồ → đóng, và vẫn đóng sau khi bản đồ idle
+      await page.locator(`${ATTRIB} .maplibregl-ctrl-attrib-button`).tap();
+      await expect(page.locator(ATTRIB)).toHaveClass(/maplibregl-compact-show/);
+      const map = (await page.locator('.map-wrap').boundingBox())!;
+      await page.touchscreen.tap(Math.round(width * 0.4), Math.round(map.y + map.height * 0.45));
+      await expect(page.locator(ATTRIB)).not.toHaveClass(/maplibregl-compact-show/);
+      await page.locator('.maplibregl-ctrl-zoom-out').tap();
+      await page.waitForTimeout(1500);
+      await expect(page.locator(ATTRIB)).not.toHaveClass(/maplibregl-compact-show/);
+    });
+  });
+}
+
+test.describe('Ghi nguồn bản đồ – máy tính', () => {
+  test.use({ viewport: { width: 1366, height: 800 } });
+
+  test('máy tính: dòng ghi nguồn hiện đầy đủ như cũ, không bị tự thu', async ({ page }) => {
+    await page.goto('/');
+    await expect(page.locator('.maplibregl-ctrl-zoom-in')).toBeVisible({ timeout: 30_000 });
+    await page.waitForTimeout(2500); // qua vài lần idle/styledata
+    const s = await attribState(page);
+    expect(s.textShown, 'chữ ghi nguồn bị ẩn trên máy tính').toBe(true);
+    // Nền vệ tinh mặc định luôn ghi nguồn Esri (dòng OpenStreetMap chỉ có khi nhãn vector OpenFreeMap đã tải)
+    await expect(page.locator(`${ATTRIB} .maplibregl-ctrl-attrib-inner`)).toContainText('Esri');
+  });
+});
+
 test.describe('Máy tính', () => {
   test.use({ viewport: { width: 1366, height: 800 } });
 
