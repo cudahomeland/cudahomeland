@@ -279,7 +279,9 @@ input[type=color] { padding: 2px; height: 38px; }
 .pd-price { text-align: right; display: flex; flex-direction: column; }
 .pd-price span { font-size: 28px; font-weight: 700; color: #b91c1c; }
 .pd-price small { color: var(--muted); }
-.pd-grid { display: grid; grid-template-columns: 1fr 380px; gap: 16px; align-items: start; }
+.pd-grid { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 16px; align-items: start; }
+/* Ô lưới không giãn theo nội dung (dải ảnh nhỏ dài, bảng rộng…) – nội dung tự cuộn trong ô */
+.pd-grid > * { min-width: 0; }
 .pd-card { background: #fff; border: 1px solid var(--border); border-radius: 12px; padding: 16px; margin-bottom: 16px; }
 .pd-card h2 { font-size: 15px; margin: 0 0 10px; }
 .pd-gallery { background: #0f172a; border-radius: 12px; overflow: hidden; margin-bottom: 16px; }
@@ -310,7 +312,7 @@ input[type=color] { padding: 2px; height: 38px; }
 .pd-map { height: 260px; border-radius: 8px; overflow: hidden; }
 .pd-docs { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: 14px; }
 .pd-docs a { color: var(--accent); }
-@media (max-width: 900px) { .pd-grid { grid-template-columns: 1fr; } .pd-price { text-align: left; } }
+@media (max-width: 900px) { .pd-grid { grid-template-columns: minmax(0, 1fr); } .pd-price { text-align: left; } }
 .table td b { white-space: nowrap; }
 
 /* ---- Giai đoạn 5: 3D & 360 ---- */
