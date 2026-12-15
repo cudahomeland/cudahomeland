@@ -141,26 +141,85 @@ export default function PropertyPage() {
   );
 }
 
+/** Một file trong lượt tải: trạng thái + số byte đã gửi của yêu cầu (ảnh gốc + bản hiển thị + ảnh nhỏ). */
+interface UploadJob {
+  name: string;
+  size: number;
+  status: 'waiting' | 'preparing' | 'uploading' | 'done' | 'error';
+  loaded: number;
+  total: number;
+  error?: string;
+}
+
+const fmtDuration = (s: number) => (s < 60 ? `${Math.max(1, Math.round(s))} giây` : `${Math.floor(s / 60)} phút ${Math.round(s % 60)} giây`);
+
 function MediaSection({ property, editable, onChanged }: { property: AdminPropertyDetail; editable: boolean; onChanged: () => Promise<unknown> }) {
-  const [progress, setProgress] = useState<number | null>(null);
+  const [jobs, setJobs] = useState<UploadJob[]>([]);
+  const [speed, setSpeed] = useState(0); // byte/giây (trung bình vài giây gần nhất)
   const [error, setError] = useState<string | null>(null);
   const [visibility, setVisibility] = useState('public');
+  const busy = jobs.some((j) => j.status === 'waiting' || j.status === 'preparing' || j.status === 'uploading');
+
+  // Đang tải mà đóng/tải lại tab → trình duyệt hỏi lại
+  useEffect(() => {
+    if (!busy) return;
+    const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ''; };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [busy]);
 
   async function uploadFiles(files: FileList | null) {
-    if (!files?.length) return;
+    if (!files?.length || busy) return;
     setError(null);
-    const failed: string[] = [];
-    for (const f of Array.from(files)) {
+    const list = Array.from(files);
+    let state: UploadJob[] = list.map((f) => ({ name: f.name, size: f.size, status: 'waiting', loaded: 0, total: 0 }));
+    const update = (i: number, ch: Partial<UploadJob>) => { state = state.map((j, k) => (k === i ? { ...j, ...ch } : j)); setJobs(state); };
+    setJobs(state);
+    setSpeed(0);
+    let sentBefore = 0; // byte đã gửi xong của các file trước
+    const samples: [number, number][] = [];
+    const sample = (bytes: number) => {
+      const now = performance.now();
+      samples.push([now, bytes]);
+      while (samples.length > 2 && now - samples[0][0] > 4000) samples.shift();
+      const [t0, b0] = samples[0];
+      if (now - t0 > 400) setSpeed(((bytes - b0) * 1000) / (now - t0));
+    };
+    for (let i = 0; i < list.length; i++) {
+      const f = list[i];
       const form = new FormData();
       form.append('visibility', f.type === 'application/pdf' ? 'private' : visibility);
       form.append('file', f);
-      try { await upload<PropertyMedia>(`/admin/properties/${property.id}/media`, form, setProgress); }
-      catch (e) { failed.push(`${f.name}: ${(e as Error).message}`); }
+      update(i, { status: 'preparing' });
+      try {
+        await upload<PropertyMedia>(`/admin/properties/${property.id}/media`, form, (_pct, loaded, total) => {
+          if (loaded == null || total == null) return;
+          update(i, { status: 'uploading', loaded, total });
+          sample(sentBefore + loaded);
+        });
+        sentBefore += state[i].total || f.size;
+        update(i, { status: 'done', loaded: state[i].total, total: state[i].total });
+        await onChanged(); // ảnh vừa tải hiện ngay, số ảnh tăng dần
+      } catch (e) {
+        sentBefore += state[i].loaded;
+        update(i, { status: 'error', error: (e as Error).message });
+      }
     }
-    setProgress(null);
-    if (failed.length) setError(failed.join(' · '));
-    await onChanged();
+    setSpeed(0);
   }
+
+  const done = jobs.filter((j) => j.status === 'done').length;
+  const failed = jobs.filter((j) => j.status === 'error').length;
+  const current = jobs.findIndex((j) => j.status === 'preparing' || j.status === 'uploading');
+  // Tổng byte: file đã/đang gửi lấy đúng kích thước yêu cầu; file chờ ước theo tỉ lệ yêu cầu/file gốc của các file đã gửi
+  const known = jobs.filter((j) => j.total > 0);
+  const ratio = known.length ? known.reduce((n, j) => n + j.total, 0) / known.reduce((n, j) => n + j.size, 0) : 1.1;
+  const totalBytes = jobs.reduce((n, j) => n + (j.total || (j.status === 'error' ? 0 : j.size * ratio)), 0);
+  const sentBytes = jobs.reduce((n, j) => n + (j.status === 'done' ? j.total : j.loaded), 0);
+  const pct = totalBytes ? Math.min(100, Math.round((sentBytes / totalBytes) * 100)) : 0;
+  const eta = busy && speed > 0 ? (totalBytes - sentBytes) / speed : null;
+
+  const STATUS: Record<UploadJob['status'], string> = { waiting: 'Chờ', preparing: 'Đang chuẩn bị ảnh…', uploading: '', done: '✓ Xong', error: 'Lỗi' };
 
   async function patch(m: PropertyMedia, body: Record<string, unknown>) {
     setError(null);
@@ -188,7 +247,35 @@ function MediaSection({ property, editable, onChanged }: { property: AdminProper
             <option value="private">Ảnh mới: Riêng tư</option>
           </select>
           <span className="muted">JPG/PNG/WebP/PDF · ảnh được xoá thông tin vị trí (EXIF) · PDF mặc định riêng tư</span>
-          {progress !== null && <span className="muted">Đang tải {progress}%…</span>}
+        </div>
+      )}
+      {jobs.length > 0 && (
+        <div className={`upload-panel${busy ? ' busy' : ''}`} role="status" aria-live="polite">
+          <div className="upload-head">
+            <b>{busy ? `Đang tải ${Math.min(done + failed + 1, jobs.length)}/${jobs.length} file` : `Đã tải xong ${done}/${jobs.length} file`}</b>
+            {failed > 0 && <span className="upload-failed">{failed} lỗi</span>}
+            <span className="muted">
+              {formatBytes(Math.round(sentBytes))} / {busy ? '~' : ''}{formatBytes(Math.round(totalBytes))}
+              {busy && speed > 0 && <> · {formatBytes(Math.round(speed))}/s</>}
+              {eta != null && <> · còn khoảng {fmtDuration(eta)}</>}
+              {busy && current >= 0 && jobs[current].status === 'preparing' && <> · đang thu nhỏ ảnh trên máy</>}
+            </span>
+            {!busy && <button type="button" className="btn small" onClick={() => setJobs([])}>Đóng</button>}
+          </div>
+          <div className="upload-bar" aria-label={`Tiến độ ${pct}%`}><i style={{ width: `${pct}%` }} /></div>
+          {busy && <p className="muted upload-note">Giữ tab này mở cho tới khi tải xong.</p>}
+          <ol className="upload-list">
+            {jobs.map((j, i) => (
+              <li key={i} className={`upload-item ${j.status}`}>
+                <span className="upload-name" title={j.name}>{j.name}</span>
+                <span className="muted">{formatBytes(j.size)}</span>
+                <span className="upload-status">
+                  {j.status === 'uploading' ? `${j.total ? Math.round((j.loaded / j.total) * 100) : 0}%` : STATUS[j.status]}
+                  {j.status === 'error' && j.error ? `: ${j.error}` : ''}
+                </span>
+              </li>
+            ))}
+          </ol>
         </div>
       )}
       {error && <p className="alert error" style={{ marginBottom: 12 }}>{error}</p>}

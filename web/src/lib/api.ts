@@ -47,7 +47,10 @@ const STAGE_BYTES = 4 * 1024 * 1024;
 const blobBytes = (f: FormData) => [...f.values()].reduce((n, v) => n + (v instanceof Blob ? v.size : 0), 0);
 
 /** onStatus: thông báo từng bước xử lý bản vẽ trên trình duyệt (trước khi gửi), null khi bắt đầu gửi. */
-export async function upload<T>(path: string, form: FormData, onProgress?: (pct: number) => void, onStatus?: (msg: string | null) => void): Promise<T> {
+/** Tiến độ gửi: phần trăm + số byte đã gửi / tổng byte của yêu cầu (khi trình duyệt biết). */
+export type ProgressFn = (pct: number, loaded?: number, total?: number) => void;
+
+export async function upload<T>(path: string, form: FormData, onProgress?: ProgressFn, onStatus?: (msg: string | null) => void): Promise<T> {
   const file = form.get('file');
   if (DRAWING_UPLOAD.test(path) && file instanceof File) {
     const { kindOf, processFileOffThread } = await import('@/processing/process');
@@ -96,7 +99,8 @@ export async function upload<T>(path: string, form: FormData, onProgress?: (pct:
     try {
       await prepareUpload(path, form);
     } catch (e) {
-      throw new ApiError(400, `Không đọc được ảnh: ${(e as Error).message}`);
+      const msg = (e as Error).message;
+      throw new ApiError(400, /^Không đọc được ảnh/.test(msg) ? msg : `Không đọc được ảnh: ${msg}`);
     }
   }
   return sendForm<T>(path, form, onProgress);
@@ -171,17 +175,17 @@ export async function sendArtifacts<T>(fileId: string, out: FormData, onProgress
   return send<T>('POST', `/admin/files/${fileId}/artifacts`, rest, onProgress);
 }
 
-function sendForm<T>(path: string, form: FormData, onProgress?: (pct: number) => void): Promise<T> {
+function sendForm<T>(path: string, form: FormData, onProgress?: ProgressFn): Promise<T> {
   return send<T>('POST', path, form, onProgress);
 }
 
-function send<T>(method: 'POST' | 'PUT', path: string, body: FormData | Blob, onProgress?: (pct: number) => void): Promise<T> {
+function send<T>(method: 'POST' | 'PUT', path: string, body: FormData | Blob, onProgress?: ProgressFn): Promise<T> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open(method, `${BASE}${path}`);
     if (body instanceof Blob) xhr.setRequestHeader('Content-Type', body.type || 'application/octet-stream');
     xhr.withCredentials = true;
-    xhr.upload.onprogress = (e) => { if (e.lengthComputable && onProgress) onProgress(Math.round((e.loaded / e.total) * 100)); };
+    xhr.upload.onprogress = (e) => { if (e.lengthComputable && onProgress) onProgress(Math.round((e.loaded / e.total) * 100), e.loaded, e.total); };
     xhr.onerror = () => reject(new ApiError(0, 'Không kết nối được máy chủ API.'));
     xhr.onload = () => {
       let data: { message?: string | string[] } | null = null;
