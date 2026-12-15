@@ -20,6 +20,7 @@ export type Permission =
   | 'property.manage'
   | 'property.status'
   | 'property.publish'
+  | 'property.delete'
   | 'scene.manage'
   | 'scene.publish'
   /** Viết, sửa bài tin tức */

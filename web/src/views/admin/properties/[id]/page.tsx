@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useParams, useSearchParams } from 'next/navigation';
+import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
 import type { AdminProject, AdminPropertyDetail, GeoJsonGeometry, PropertyMedia } from '@/shared/types';
 import { api, formatBytes, STATUS_LABEL, upload, VISIBILITY_LABEL } from '@/lib/api';
@@ -18,6 +18,8 @@ export default function PropertyPage() {
   const canManage = useCan('property.manage');
   const canStatus = useCan('property.status');
   const canPublish = useCan('property.publish');
+  const canDelete = useCan('property.delete');
+  const router = useRouter();
   const [p, setP] = useState<AdminPropertyDetail | null>(null);
   const [project, setProject] = useState<AdminProject | null>(null);
   const [boundary, setBoundary] = useState<GeoJsonGeometry | null>(null);
@@ -47,6 +49,18 @@ export default function PropertyPage() {
       await api(`/admin/properties/${id}/${a}`, { method: 'POST' });
       setNotice(`${label}.`);
       await load();
+    } catch (e) { setError((e as Error).message); }
+  }
+
+  async function removeProperty() {
+    if (!p) return;
+    if (!confirm(`Xoá hẳn sản phẩm ${p.code}?
+
+Ảnh, tài liệu và lịch sử thay đổi cũng bị xoá, KHÔNG khôi phục được. Nếu chỉ muốn ẩn đi, hãy dùng "Lưu trữ".`)) return;
+    setError(null); setNotice(null);
+    try {
+      await api(`/admin/properties/${id}`, { method: 'DELETE' });
+      router.push(`/admin/projects/${p.projectId}/properties`);
     } catch (e) { setError((e as Error).message); }
   }
 
@@ -83,6 +97,7 @@ export default function PropertyPage() {
           <button className="btn small danger" onClick={() => action('archive', 'Đã lưu trữ', `Lưu trữ ${p.code}? Sản phẩm sẽ bị ẩn (có thể khôi phục).`)}>Lưu trữ</button>
         )}
         {archived && canPublish && <button className="btn small" onClick={() => action('restore', 'Đã khôi phục về Nháp')}>Khôi phục</button>}
+        {canDelete && <button className="btn small danger" onClick={removeProperty}>Xoá</button>}
         {published && p.visibility === 'public' && <a className="btn small ghost" href={`/properties/${p.id}`} target="_blank" rel="noreferrer">Xem trang công khai ↗</a>}
         {published && p.visibility !== 'public' && <span className="muted">Đã công bố nhưng không hiện công khai vì chế độ hiển thị là “{VISIBILITY_LABEL[p.visibility]}”.</span>}
       </section>

@@ -177,6 +177,7 @@ async fn route(c: &mut Ctx, m: &str, s: &[&str]) -> ApiResult<Response> {
         ("POST", ["admin", "projects", id, "properties", "import"]) => property_import::import_csv(c, id).await,
         ("GET", ["admin", "properties", id]) => properties::admin_get(c, id).await,
         ("PATCH", ["admin", "properties", id]) => properties::update(c, id).await,
+        ("DELETE", ["admin", "properties", id]) => properties::delete(c, id).await,
         ("POST", ["admin", "properties", id, action @ ("submit" | "publish" | "unpublish" | "archive" | "restore")]) => {
             properties::transition(c, id, action).await
         }

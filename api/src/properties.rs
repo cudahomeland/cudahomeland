@@ -1055,6 +1055,7 @@ fn transition_deny(user: &AuthUser, s: &str, action: &str) -> Option<String> {
         "unpublish" => (s != "published").then(|| "Sản phẩm chưa công bố".into()),
         "archive" if s == "archived" => r("Sản phẩm đã lưu trữ"),
         "archive" => (!(if s == "published" { publish } else { manage || publish })).then(|| "Không có quyền lưu trữ sản phẩm này".into()),
+        "delete" => (!has_permission(&user.role, "property.delete")).then(|| "Không có quyền xoá sản phẩm".into()),
         "restore" if !publish => r("Không có quyền khôi phục"),
         "restore" => (s != "archived").then(|| "Sản phẩm chưa bị lưu trữ".into()),
         _ => r("Thao tác không hợp lệ"),
@@ -1100,6 +1101,55 @@ pub async fn transition(c: &mut Ctx, id: &str, action: &str) -> ApiResult<Respon
     json_ok(&to_admin(&load_row(c, id).await?))
 }
 
+/// Xoá hẳn một sản phẩm (DELETE /admin/properties/:id): chỉ ADMIN/SUPER_ADMIN (quyền property.delete).
+pub async fn delete(c: &mut Ctx, id: &str) -> ApiResult<Response> {
+    let u = c.require("property.delete")?;
+    let row = load_scoped(c, &u, id).await?;
+    delete_rows(c, &u, &[&row], "manual").await?;
+    json_ok(&json!({ "ok": true, "code": row.s("code") }))
+}
+
+/**
+ * Xoá hẳn các sản phẩm: lịch sử, ảnh/tài liệu (cả file trên R2), gỡ liên kết mô hình 3D / ảnh 360 (giữ lại các mục đó),
+ * rồi xoá dòng sản phẩm. Nhật ký ghi mã, tiêu đề, giá, trạng thái từng sản phẩm để tra cứu sau này.
+ */
+async fn delete_rows(c: &Ctx, u: &AuthUser, rows: &[&Value], source: &str) -> ApiResult<()> {
+    let ids: Vec<String> = rows.iter().map(|r| r.s("id")).collect();
+    let mut media: Vec<Value> = vec![];
+    let mut stmts = vec![];
+    for chunk in ids.chunks(90) {
+        let ph = placeholders(chunk.len());
+        let params: Vec<P> = chunk.iter().map(P::from).collect();
+        media.extend(query(&c.db, &format!("SELECT id, project_id FROM property_media WHERE property_id IN ({ph})"), &params).await?);
+        for sql in [
+            format!("DELETE FROM property_history WHERE property_id IN ({ph})"),
+            format!("DELETE FROM property_media WHERE property_id IN ({ph})"),
+            format!("UPDATE models_3d SET property_id = NULL WHERE property_id IN ({ph})"),
+            format!("UPDATE panoramas SET property_id = NULL WHERE property_id IN ({ph})"),
+            format!("DELETE FROM properties WHERE id IN ({ph})"),
+        ] {
+            stmts.push((sql, params.clone()));
+        }
+    }
+    let mut by_project: std::collections::BTreeMap<String, Vec<Value>> = Default::default();
+    for r in rows {
+        by_project.entry(r.s("project_id")).or_default().push(json!({
+            "id": r.s("id"), "code": r.s("code"), "title": r.os("title"), "status": r.s("status"),
+            "saleStatus": r.os("sale_status"), "price": r.get("price").cloned().unwrap_or(Value::Null),
+        }));
+    }
+    for (project_id, items) in by_project {
+        let detail = json!({ "source": source, "count": items.len(), "items": items.into_iter().take(200).collect::<Vec<_>>() });
+        stmts.push(c.audit_stmt(Some(&u.id), "property.delete", "project", Some(&project_id), detail));
+    }
+    batch(&c.db, stmts).await?;
+    // File ảnh/tài liệu trên R2: xoá sau khi dữ liệu đã xoá (lỗi ở đây chỉ để lại file mồ côi, không ảnh hưởng dữ liệu)
+    for m in media {
+        let _ = storage::delete_prefix(&c.bucket, &format!("projects/{}/media/{}/", m.s("project_id"), m.s("id"))).await;
+    }
+    Ok(())
+}
+
 /// Thao tác hàng loạt: áp dụng cho dòng hợp lệ, trả danh sách bị bỏ qua kèm lý do.
 pub async fn bulk(c: &mut Ctx, project_id: &str) -> ApiResult<Response> {
     let u = c.require("project.read")?;
@@ -1119,7 +1169,7 @@ pub async fn bulk(c: &mut Ctx, project_id: &str) -> ApiResult<Response> {
         _ => return bad("ids phải là mảng 1–1000 uuid"),
     };
     let action = b.get("action").and_then(Value::as_str).unwrap_or("");
-    if !["submit", "publish", "unpublish", "archive", "restore", "saleStatus"].contains(&action) {
+    if !["submit", "publish", "unpublish", "archive", "restore", "saleStatus", "delete"].contains(&action) {
         return bad("action không hợp lệ");
     }
     let sale_status = b.get("saleStatus").and_then(Value::as_str);
@@ -1163,7 +1213,9 @@ pub async fn bulk(c: &mut Ctx, project_id: &str) -> ApiResult<Response> {
             skipped.push(json!({ "id": r.s("id"), "code": r.s("code"), "reason": reason }));
             continue;
         }
-        if action == "saleStatus" {
+        if action == "delete" {
+            // gom lại, xoá một lượt sau vòng lặp
+        } else if action == "saleStatus" {
             let mut input = PropInput::default();
             input.set("sale_status", json!(sale_status));
             stmts.extend(update_stmts(r, &input, None, &["sale_status".into()], &u, "bulk", note.as_deref()));
@@ -1171,6 +1223,13 @@ pub async fn bulk(c: &mut Ctx, project_id: &str) -> ApiResult<Response> {
             stmts.extend(transition_stmts(r, action, &u, "bulk", note.as_deref()));
         }
         codes.push(r.s("code"));
+    }
+    if action == "delete" {
+        let gone: Vec<&Value> = rows.iter().filter(|r| !skipped.iter().any(|s| s["id"] == json!(r.s("id")))).collect();
+        if !gone.is_empty() {
+            delete_rows(c, &u, &gone, "bulk").await?;
+        }
+        return json_ok(&json!({ "done": gone.len(), "skipped": skipped }));
     }
     if !codes.is_empty() {
         stmts.push(c.audit_stmt(

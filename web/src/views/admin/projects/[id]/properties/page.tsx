@@ -73,6 +73,7 @@ function ProductsTab({ projectId, onChanged }: { projectId: string; onChanged: (
   const canManage = useCan('property.manage');
   const canStatus = useCan('property.status');
   const canPublish = useCan('property.publish');
+  const canDelete = useCan('property.delete');
   const [f, setF] = useState({ q: '', type: '', saleStatus: '', status: '', visibility: '', sort: 'code' });
   const [offset, setOffset] = useState(0);
   const [data, setData] = useState<Page<AdminProperty> | null>(null);
@@ -95,9 +96,9 @@ function ProductsTab({ projectId, onChanged }: { projectId: string; onChanged: (
     setSelected(new Set());
   };
 
-  async function bulk(action: string, label: string) {
+  async function bulk(action: string, label: string, ask?: string) {
     if (!selected.size) return;
-    if (!confirm(`${label} ${selected.size} sản phẩm đã chọn?`)) return;
+    if (!confirm(ask ?? `${label} ${selected.size} sản phẩm đã chọn?`)) return;
     setBusy(true); setError(null); setNotice(null);
     try {
       const r = await api<BulkResult>(`/admin/projects/${projectId}/properties/bulk`, {
@@ -169,6 +170,9 @@ function ProductsTab({ projectId, onChanged }: { projectId: string; onChanged: (
             {canPublish && <button className="btn small" disabled={busy} onClick={() => bulk('unpublish', 'Gỡ công bố')}>Gỡ công bố</button>}
             {(canManage || canPublish) && <button className="btn small danger" disabled={busy} onClick={() => bulk('archive', 'Lưu trữ')}>Lưu trữ</button>}
             {canPublish && f.status === 'archived' && <button className="btn small" disabled={busy} onClick={() => bulk('restore', 'Khôi phục')}>Khôi phục</button>}
+            {canDelete && <button className="btn small danger" disabled={busy} onClick={() => bulk('delete', 'Xoá', `Xoá hẳn ${selected.size} sản phẩm đã chọn?
+
+Ảnh, tài liệu và lịch sử thay đổi của các sản phẩm này cũng bị xoá, KHÔNG khôi phục được. Nếu chỉ muốn ẩn đi, hãy dùng "Lưu trữ".`)}>Xoá</button>}
             <button className="btn small ghost" onClick={() => setSelected(new Set())}>Bỏ chọn</button>
           </div>
         )}

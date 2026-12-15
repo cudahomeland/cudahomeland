@@ -23,6 +23,7 @@ export default function AllPropertiesPage() {
   const canManage = useCan('property.manage');
   const canStatus = useCan('property.status');
   const canPublish = useCan('property.publish');
+  const canDelete = useCan('property.delete');
   const [projects, setProjects] = useState<AdminProject[]>([]);
   const [projectsLoaded, setProjectsLoaded] = useState(false);
   const [f, setF] = useState(EMPTY_FILTER);
@@ -61,9 +62,9 @@ export default function AllPropertiesPage() {
   const filtered = Object.entries(f).some(([k, v]) => k !== 'sort' && v);
 
   /** Thao tác hàng loạt: gom theo dự án rồi gọi API từng dự án (quyền vẫn kiểm tra theo từng sản phẩm). */
-  async function bulk(action: string, label: string) {
+  async function bulk(action: string, label: string, ask?: string) {
     if (!selected.size) return;
-    if (!confirm(`${label} ${selected.size} sản phẩm đã chọn?`)) return;
+    if (!confirm(ask ?? `${label} ${selected.size} sản phẩm đã chọn?`)) return;
     setBusy(true); setError(null); setNotice(null);
     const groups = new Map<string, string[]>();
     for (const p of selected.values()) groups.set(p.projectId, [...(groups.get(p.projectId) ?? []), p.id]);
@@ -165,6 +166,9 @@ export default function AllPropertiesPage() {
             {canPublish && <button className="btn small" disabled={busy} onClick={() => bulk('unpublish', 'Gỡ công bố')}>Gỡ công bố</button>}
             {(canManage || canPublish) && <button className="btn small danger" disabled={busy} onClick={() => bulk('archive', 'Lưu trữ')}>Lưu trữ</button>}
             {canPublish && f.status === 'archived' && <button className="btn small" disabled={busy} onClick={() => bulk('restore', 'Khôi phục')}>Khôi phục</button>}
+            {canDelete && <button className="btn small danger" disabled={busy} onClick={() => bulk('delete', 'Xoá', `Xoá hẳn ${selected.size} sản phẩm đã chọn?
+
+Ảnh, tài liệu và lịch sử thay đổi của các sản phẩm này cũng bị xoá, KHÔNG khôi phục được. Nếu chỉ muốn ẩn đi, hãy dùng "Lưu trữ".`)}>Xoá</button>}
             <button className="btn small ghost" onClick={() => setSelected(new Map())}>Bỏ chọn</button>
           </div>
         )}

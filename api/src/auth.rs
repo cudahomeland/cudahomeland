@@ -31,12 +31,12 @@ pub fn permissions_of(role: &str) -> Vec<&'static str> {
     match role {
         "SUPER_ADMIN" => vec![
             "admin.access", "project.read", "project.create", "project.update", "project.archive", "project.delete", "layer.manage",
-            "layer.publish", "user.manage", "audit.read", "property.manage", "property.status", "property.publish", "scene.manage",
+            "layer.publish", "user.manage", "audit.read", "property.manage", "property.status", "property.publish", "property.delete", "scene.manage",
             "scene.publish", "news.manage", "news.publish", "documents.manage", "documents.publish", "settings.manage", "contacts.manage",
         ],
         "ADMIN" => vec![
             "admin.access", "project.read", "project.create", "project.update", "project.archive", "layer.manage", "layer.publish",
-            "audit.read", "property.manage", "property.status", "property.publish", "scene.manage", "scene.publish", "news.manage",
+            "audit.read", "property.manage", "property.status", "property.publish", "property.delete", "scene.manage", "scene.publish", "news.manage",
             "news.publish", "documents.manage", "documents.publish", "settings.manage", "contacts.manage",
         ],
         "GIS_EDITOR" => vec!["admin.access", "project.read", "layer.manage", "property.manage", "scene.manage"],
