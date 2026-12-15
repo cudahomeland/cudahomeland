@@ -1,6 +1,6 @@
 // Khu quản trị: một ứng dụng React (SPA) dùng lại nguyên các trang quản trị cũ.
 // Định tuyến phía trình duyệt theo bảng ROUTES; mỗi trang tách gói riêng (nạp khi cần).
-import { lazy, Suspense, useEffect, useState, type ComponentType, type LazyExoticComponent } from 'react';
+import { lazy, Suspense, useEffect, useState, type ComponentType, type LazyExoticComponent, useRef } from 'react';
 import AdminLayout from '@/views/admin/layout';
 import { ParamsContext, ServerUrlContext, usePathname } from '@/shims/router';
 import { startFileProcessor } from '@/processing/processor';
@@ -48,6 +48,14 @@ function match(path: string): { route: Route; params: Record<string, string> } |
 function Screen() {
   const pathname = usePathname();
   const m = match(pathname || '/admin');
+  // ".../new" vừa lưu xong đổi địa chỉ thành ".../<id>" (replaceState): giữ nguyên trang đang mở – đang tải file
+  // dở mà vẽ lại từ đầu thì mất tiến trình và thông báo
+  const keyRef = useRef(pathname);
+  const prev = keyRef.current;
+  if (prev !== pathname) {
+    const stay = prev.endsWith('/new') && pathname.startsWith(prev.slice(0, -3)) && !pathname.slice(prev.length - 3).includes('/');
+    if (!stay) keyRef.current = pathname;
+  }
   useEffect(() => {
     document.getElementById('ssr')?.remove();
   }, []);
@@ -59,7 +67,7 @@ function Screen() {
     <ParamsContext.Provider value={m.params}>
       <AdminLayout>
         <Suspense fallback={<p className="muted center">Đang tải…</p>}>
-          <Page key={pathname} />
+          <Page key={keyRef.current} />
         </Suspense>
       </AdminLayout>
     </ParamsContext.Provider>

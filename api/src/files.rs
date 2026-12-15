@@ -309,7 +309,7 @@ async fn staged_target(c: &mut Ctx, id: &str, name: &str) -> ApiResult<(String, 
     Ok((sibling_key(&row.s("storage_key"), dest), ct))
 }
 
-fn parse_parts(body: &Value) -> ApiResult<Vec<worker::UploadedPart>> {
+pub(crate) fn parse_parts(body: &Value) -> ApiResult<Vec<worker::UploadedPart>> {
     let Some(arr) = body["parts"].as_array().filter(|a| !a.is_empty() && a.len() <= MAX_PARTS as usize) else { return bad("Danh sách phần không hợp lệ") };
     arr.iter()
         .map(|p| match (p["part"].as_u64(), p["etag"].as_str()) {
@@ -319,11 +319,11 @@ fn parse_parts(body: &Value) -> ApiResult<Vec<worker::UploadedPart>> {
         .collect()
 }
 
-fn part_number(s: &str) -> ApiResult<u16> {
+pub(crate) fn part_number(s: &str) -> ApiResult<u16> {
     s.parse::<u16>().ok().filter(|n| (1..=MAX_PARTS).contains(n)).ok_or_else(|| ApiError::BadRequest("Số thứ tự phần không hợp lệ".into()))
 }
 
-fn upload_id_q(c: &Ctx) -> ApiResult<String> {
+pub(crate) fn upload_id_q(c: &Ctx) -> ApiResult<String> {
     c.q("uploadId").filter(|s| !s.is_empty() && s.len() < 1024).map(String::from).ok_or_else(|| ApiError::BadRequest("Thiếu uploadId".into()))
 }
 
@@ -417,7 +417,7 @@ fn staged_image_type(c: &Ctx) -> ApiResult<&'static str> {
     }
 }
 
-async fn put_part(c: &mut Ctx, key: &str, upload_id: &str, n: u16) -> ApiResult<Response> {
+pub(crate) async fn put_part(c: &mut Ctx, key: &str, upload_id: &str, n: u16) -> ApiResult<Response> {
     let (_, stream) = storage::request_body_stream(c, PART_MAX_MB)?;
     let part = c.bucket.resume_multipart_upload(key.to_string(), upload_id.to_string())?
         .upload_part(n, worker::Data::ReadableStream(stream)).await

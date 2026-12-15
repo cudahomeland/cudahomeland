@@ -8,6 +8,8 @@ use crate::storage::{self, Magic, Serve, ZipEntry};
 use crate::util::like_pattern;
 
 const MAX_DOCUMENT_MB: f64 = 50.0;
+/// File lớn gửi theo từng phần (R2 multipart, phần 8 MB) – giới hạn mỗi file
+const MAX_LARGE_DOCUMENT_MB: f64 = 500.0;
 const MAX_FILES: usize = 50;
 const DOWNLOAD_DEDUPE_MS: f64 = 600_000.0;
 const CATEGORIES: [&str; 4] = ["so-do", "bieu-mau", "van-ban", "khac"];
@@ -548,6 +550,11 @@ async fn replace_main(c: &Ctx, u: &crate::auth::AuthUser, id: &str, row: &Value,
     let key = format!("documents/{id}/v{version}.{ext}");
     let size = data.len();
     storage::put(&c.bucket, &key, data, mime).await?;
+    register_main(c, u, id, version, &name, &ext, size, &key, &sha).await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn register_main(c: &Ctx, u: &crate::auth::AuthUser, id: &str, version: i64, name: &str, ext: &str, size: usize, key: &str, sha: &str) -> ApiResult<()> {
     batch(
         &c.db,
         vec![
@@ -555,7 +562,7 @@ async fn replace_main(c: &Ctx, u: &crate::auth::AuthUser, id: &str, row: &Value,
                 "UPDATE documents SET file_name = ?, file_ext = ?, file_size = ?, file_key = ?, file_sha256 = ?, file_version = ?,
                    updated_by = ?, updated_at = ? WHERE id = ?"
                     .into(),
-                p![&name, &ext, size, &key, &sha, version, &u.id, now_iso(), id],
+                p![name, ext, size, key, sha, version, &u.id, now_iso(), id],
             ),
             c.audit_stmt(Some(&u.id), "document.file", "document", Some(id), json!({ "name": name, "size": size, "sha256": sha, "version": version, "scan": "skipped" })),
         ],
@@ -583,6 +590,12 @@ pub async fn add_file(c: &mut Ctx, id: &str) -> ApiResult<Response> {
     let key = format!("documents/{id}/f-{fid}.{ext}");
     let size = data.len();
     storage::put(&c.bucket, &key, data, mime).await?;
+    register_extra(c, &u, id, &fid, &name, &ext, size, &key, &sha).await?;
+    json_status(&to_admin(&load(c, &u, id).await?), 201)
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn register_extra(c: &Ctx, u: &crate::auth::AuthUser, id: &str, fid: &str, name: &str, ext: &str, size: usize, key: &str, sha: &str) -> ApiResult<()> {
     let now = now_iso();
     batch(
         &c.db,
@@ -591,13 +604,106 @@ pub async fn add_file(c: &mut Ctx, id: &str) -> ApiResult<Response> {
                 "INSERT INTO document_files (id, document_id, position, file_name, file_ext, file_size, file_key, file_sha256, created_by, created_at)
                  VALUES (?, ?, (SELECT COALESCE(max(position), 0) + 1 FROM document_files WHERE document_id = ?), ?, ?, ?, ?, ?, ?, ?)"
                     .into(),
-                p![&fid, id, id, &name, &ext, size, &key, &sha, &u.id, &now],
+                p![fid, id, id, name, ext, size, key, sha, &u.id, &now],
             ),
             ("UPDATE documents SET updated_by = ?, updated_at = ? WHERE id = ?".into(), p![&u.id, &now, id]),
             c.audit_stmt(Some(&u.id), "document.file.add", "document", Some(id), json!({ "fileId": fid, "name": name, "size": size, "sha256": sha, "scan": "skipped" })),
         ],
     )
     .await?;
+    Ok(())
+}
+
+// ---------------------------------------------------------------- File lớn: tải theo từng phần (R2 multipart)
+//
+// Gửi một lần tối đa MAX_DOCUMENT_MB; file lớn hơn (bản vẽ quy hoạch PDF vài trăm MB) trình duyệt chia phần 8 MB.
+// Khoá R2 do máy chủ dựng từ id tài liệu + id phiên tải + đuôi file đã kiểm tra.
+
+fn upload_key(id: &str, uid: &str, ext: &str) -> String {
+    format!("documents/{id}/f-{uid}.{ext}")
+}
+
+/// Kiểm tra quyền, tài liệu, đuôi file → (người dùng, dòng tài liệu, đuôi)
+async fn large_target(c: &mut Ctx, id: &str, name: &str) -> ApiResult<(crate::auth::AuthUser, Value, String, &'static str)> {
+    let u = c.require("documents.manage")?;
+    let row = load(c, &u, id).await?;
+    if row.s("status") == "archived" {
+        return bad("Tài liệu đã bị xoá – khôi phục trước khi thêm file");
+    }
+    let ext = storage::ext_of(name);
+    let Some((_, mime, _)) = file_type(&ext) else {
+        return bad(format!("Không nhận file .{} – chỉ nhận: {EXTENSIONS}", if ext.is_empty() { "?" } else { &ext }));
+    };
+    Ok((u, row, ext, mime))
+}
+
+/// POST /admin/documents/:id/multipart {name, size} → {fileId, uploadId}
+pub async fn multipart_start(c: &mut Ctx, id: &str) -> ApiResult<Response> {
+    let b = c.body().await?;
+    let name = storage::safe_name(b["name"].as_str().unwrap_or(""));
+    let (_, row, ext, mime) = large_target(c, id, &name).await?;
+    if b["size"].as_f64().is_some_and(|n| n > MAX_LARGE_DOCUMENT_MB * 1024.0 * 1024.0) {
+        return Err(ApiError::PayloadTooLarge(format!("File quá lớn (tối đa {MAX_LARGE_DOCUMENT_MB} MB mỗi file)")));
+    }
+    if row.os("file_key").is_some() && files_of(&row).len() >= MAX_FILES {
+        return bad(format!("Một tài liệu tối đa {MAX_FILES} file"));
+    }
+    let uid = new_id();
+    let up = c.bucket.create_multipart_upload(upload_key(id, &uid, &ext))
+        .http_metadata(worker::HttpMetadata { content_type: Some(mime.into()), ..Default::default() }).execute().await?;
+    json_ok(&json!({ "fileId": uid, "uploadId": up.upload_id().await }))
+}
+
+/// PUT /admin/documents/:id/multipart/:uid/:part?uploadId=&name=
+pub async fn multipart_part(c: &mut Ctx, id: &str, uid: &str, part: &str) -> ApiResult<Response> {
+    let n = crate::files::part_number(part)?;
+    let upload_id = crate::files::upload_id_q(c)?;
+    if !is_uuid(uid) {
+        return bad("Phiên tải không hợp lệ");
+    }
+    let name = storage::safe_name(c.q("name").unwrap_or(""));
+    let (_, _, ext, _) = large_target(c, id, &name).await?;
+    crate::files::put_part(c, &upload_key(id, &uid.to_lowercase(), &ext), &upload_id, n).await
+}
+
+/// POST /admin/documents/:id/multipart/:uid/complete {uploadId, name, sha256, parts}
+pub async fn multipart_complete(c: &mut Ctx, id: &str, uid: &str) -> ApiResult<Response> {
+    let b = c.body().await?;
+    if !is_uuid(uid) {
+        return bad("Phiên tải không hợp lệ");
+    }
+    let uid = uid.to_lowercase();
+    let name = storage::safe_name(b["name"].as_str().unwrap_or(""));
+    let (u, row, ext, _) = large_target(c, id, &name).await?;
+    let Some(upload_id) = b["uploadId"].as_str().filter(|s| !s.is_empty()) else { return bad("Thiếu uploadId") };
+    let Some(sha) = b["sha256"].as_str().filter(|s| s.len() == 64 && s.chars().all(|ch| ch.is_ascii_hexdigit())).map(str::to_lowercase) else {
+        return bad("Thiếu mã kiểm tra sha256");
+    };
+    let parts = crate::files::parse_parts(&b)?;
+    let key = upload_key(id, &uid, &ext);
+    let obj = c.bucket.resume_multipart_upload(key.clone(), upload_id.to_string())?.complete(parts).await
+        .map_err(|e| ApiError::BadRequest(format!("Không ghép được các phần file đã tải ({e})")))?;
+    let size = obj.size() as usize;
+    let head = storage::head_bytes(&c.bucket, &key, 4096).await?;
+    let magic = file_type(&ext).map(|t| t.0);
+    let reject = if storage::sniff(&head) != magic {
+        Some(ApiError::BadRequest(format!("Nội dung file không đúng định dạng .{ext}")))
+    } else if size as f64 > MAX_LARGE_DOCUMENT_MB * 1024.0 * 1024.0 {
+        Some(ApiError::PayloadTooLarge(format!("File quá lớn (tối đa {MAX_LARGE_DOCUMENT_MB} MB mỗi file)")))
+    } else if row.os("file_key").is_some() && files_of(&row).len() >= MAX_FILES {
+        Some(ApiError::BadRequest(format!("Một tài liệu tối đa {MAX_FILES} file")))
+    } else {
+        None
+    };
+    if let Some(e) = reject {
+        let _ = c.bucket.delete(&key).await;
+        return Err(e);
+    }
+    if row.os("file_key").is_none() {
+        register_main(c, &u, id, row.i("file_version") + 1, &name, &ext, size, &key, &sha).await?;
+    } else {
+        register_extra(c, &u, id, &uid, &name, &ext, size, &key, &sha).await?;
+    }
     json_status(&to_admin(&load(c, &u, id).await?), 201)
 }
 

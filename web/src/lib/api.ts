@@ -35,6 +35,8 @@ export async function api<T>(path: string, init: { method?: string; body?: unkno
 /** Tải file lên (multipart). Có tiến độ % qua XMLHttpRequest. */
 /** Bản vẽ tải lên được xử lý ngay trên trình duyệt (DXF → GeoJSON, PDF → ảnh, ảnh → bản hiển thị) rồi gửi kèm. */
 const DRAWING_UPLOAD = /^\/admin\/projects\/[0-9a-f-]{36}\/files$/i;
+/** File Kho tài liệu (POST /admin/documents/:id/files) */
+const DOCUMENT_UPLOAD = /^(\/admin\/documents\/[0-9a-f-]{36})\/files$/i;
 /**
  * File gốc + kết quả xử lý vượt mức này → không gửi multipart (Worker API phải đọc + phân tích cả yêu cầu, vượt giới hạn
  * CPU/bộ nhớ: PDF 78 MB bị cắt kết nối giữa chừng, trình duyệt báo "Không kết nối được máy chủ API"). Thay vào đó:
@@ -52,6 +54,18 @@ export type ProgressFn = (pct: number, loaded?: number, total?: number) => void;
 
 export async function upload<T>(path: string, form: FormData, onProgress?: ProgressFn, onStatus?: (msg: string | null) => void): Promise<T> {
   const file = form.get('file');
+  const doc = DOCUMENT_UPLOAD.exec(path);
+  if (doc && file instanceof File && file.size > SPLIT_UPLOAD_BYTES) {
+    // File Kho tài liệu lớn: gửi theo từng phần 8 MB (gửi một lần bị cắt kết nối / vượt giới hạn 50 MB)
+    onStatus?.('Đang tính mã kiểm tra file…');
+    const sha256 = await sha256Hex(file);
+    onStatus?.(null);
+    return sendChunked<T>(`${doc[1]}/multipart`, file, {
+      start: { name: file.name, size: file.size },
+      partQuery: { name: file.name },
+      complete: { name: file.name, sha256 },
+    }, onProgress);
+  }
   if (DRAWING_UPLOAD.test(path) && file instanceof File) {
     const { kindOf, processFileOffThread } = await import('@/processing/process');
     const kind = kindOf(file.name);

@@ -16,7 +16,7 @@ const EMPTY: Form = { title: '', description: '', category: 'so-do', projectIds:
 const fromDoc = (d: AdminDocument): Form => ({ title: d.title, description: d.description ?? '', category: d.category, projectIds: d.projects.map((p) => p.id) });
 const body = (v: Form) => ({ title: v.title.trim(), description: v.description.trim() || null, category: v.category, projectIds: v.projectIds });
 const ACCEPT = '.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.jpg,.jpeg,.png,.webp,.dwg,.dxf,.zip';
-const MAX_MB = 50;
+const MAX_MB = 500; // file trên 30 MB tự gửi theo từng phần 8 MB
 const MAX_FILES = 50;
 const IMAGE = /^(jpe?g|png|webp)$/;
 
@@ -36,6 +36,7 @@ export default function DocumentEditorPage() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+  const createdId = useRef<string | null>(null);
 
   useEffect(() => {
     api<AdminProject[]>('/admin/projects')
@@ -44,7 +45,8 @@ export default function DocumentEditorPage() {
   }, []);
 
   useEffect(() => {
-    if (params.id === 'new') return;
+    // vừa tạo xong (địa chỉ đổi new → id): đã có dữ liệu, không tải lại kẻo đè kết quả tải file đang chạy
+    if (params.id === 'new' || params.id === createdId.current) return;
     api<AdminDocument>(`/admin/documents/${params.id}`)
       .then((d) => { setDoc(d); setV(fromDoc(d)); })
       .catch((e) => setError((e as Error).message));
@@ -69,6 +71,7 @@ export default function DocumentEditorPage() {
       ? await api<AdminDocument>(`/admin/documents/${docId}`, { method: 'PATCH', body: body(form) })
       : await api<AdminDocument>('/admin/documents', { method: 'POST', body: body(form) });
     if (!docId) {
+      createdId.current = d.id;
       setDocId(d.id);
       window.history.replaceState(null, '', `/admin/documents/${d.id}`);
     }
