@@ -82,13 +82,13 @@ export async function upload<T>(path: string, form: FormData, onProgress?: Progr
           onStatus?.('Đang tính mã kiểm tra file…');
           const sha256 = await sha256Hex(file);
           const replaces = form.get('replacesFileId');
-          onStatus?.(null);
+          onStatus?.('Đang gửi file gốc lên máy chủ…');
           const created = await sendChunked<{ id: string; duplicateOf?: unknown }>(`${path}/multipart`, file, {
             start: { name: file.name },
             partQuery: { name: file.name },
             complete: { name: file.name, sha256, replacesFileId: typeof replaces === 'string' && replaces ? replaces : undefined },
           }, onProgress);
-          onStatus?.('Đang gửi kết quả xử lý…');
+          onStatus?.('Đang gửi kết quả xử lý (ảnh bản vẽ đã dựng)…');
           onProgress?.(0);
           try {
             await fetch(`${BASE}/admin/files/${created.id}/claim`, { method: 'POST', credentials: 'include' });
@@ -134,7 +134,7 @@ async function sendChunked<T>(
   base: string,
   blob: Blob,
   opts: { start?: Record<string, unknown>; startQuery?: Record<string, string>; partQuery?: Record<string, string>; complete?: Record<string, unknown> },
-  onProgress?: (pct: number) => void,
+  onProgress?: ProgressFn,
 ): Promise<T> {
   const sq = opts.startQuery ? `?${new URLSearchParams(opts.startQuery)}` : '';
   const s = await api<{ uploadId: string; fileId?: string }>(`${base}${sq}`, { method: 'POST', body: opts.start ?? {} });
@@ -147,7 +147,11 @@ async function sendChunked<T>(
     for (let attempt = 1; ; attempt++) {
       try {
         parts.push(await send<{ part: number; etag: string }>('PUT', `${root}/${i + 1}?${qs}`, chunk,
-          (p) => onProgress?.(Math.min(99, Math.round(((i + p / 100) / n) * 100)))));
+          (p, loaded) => {
+            // tiến độ theo byte của cả file (không chỉ của phần đang gửi)
+            const sent = Math.min(blob.size, i * PART_BYTES + (loaded ?? (p / 100) * chunk.size));
+            onProgress?.(Math.min(99, Math.round((sent / Math.max(1, blob.size)) * 100)), sent, blob.size);
+          }));
         break;
       } catch (e) {
         const st = (e as ApiError).status ?? 0;
@@ -157,7 +161,7 @@ async function sendChunked<T>(
     }
   }
   const done = await api<T>(`${root}/complete`, { method: 'POST', body: { uploadId: s.uploadId, parts, ...opts.complete } });
-  onProgress?.(100);
+  onProgress?.(100, blob.size, blob.size);
   return done;
 }
 
@@ -171,22 +175,32 @@ async function sha256Hex(b: Blob): Promise<string> {
  * Gửi kết quả xử lý cho file đang chờ: ảnh lớn (ảnh trang PDF, ảnh hiển thị, hình học CAD) gửi thô từng cái,
  * phần còn lại (trạng thái, metadata, ảnh nhỏ) qua multipart kèm staged=<tên,…>.
  */
-export async function sendArtifacts<T>(fileId: string, out: FormData, onProgress?: (pct: number) => void): Promise<T> {
+export async function sendArtifacts<T>(fileId: string, out: FormData, onProgress?: ProgressFn): Promise<T> {
   const rest = new FormData();
   const staged: string[] = [];
   const big = ['rendered', 'display', 'source'].filter((k) => { const v = out.get(k); return v instanceof Blob && v.size > STAGE_BYTES; });
   out.forEach((v, k) => { if (!big.includes(k)) rest.append(k, v); });
+  // tiến độ chung cho mọi kết quả (ảnh trang PDF, ảnh hiển thị, phần còn lại) theo byte
+  const total = Math.max(1, blobBytes(out));
+  let done = 0;
+  const part = (size: number): ProgressFn => (p, loaded) => {
+    const sent = Math.min(total, done + Math.min(size, loaded ?? (p / 100) * size));
+    onProgress?.(Math.min(99, Math.round((sent / total) * 100)), sent, total);
+  };
   for (const k of big) {
     const blob = out.get(k) as Blob;
     if (blob.size > PART_BYTES) {
-      await sendChunked(`/admin/files/${fileId}/staged/${k}/multipart`, blob, { startQuery: { type: blob.type } }, onProgress);
+      await sendChunked(`/admin/files/${fileId}/staged/${k}/multipart`, blob, { startQuery: { type: blob.type } }, part(blob.size));
     } else {
-      await send('PUT', `/admin/files/${fileId}/staged/${k}`, blob, onProgress);
+      await send('PUT', `/admin/files/${fileId}/staged/${k}`, blob, part(blob.size));
     }
+    done += blob.size;
     staged.push(k);
   }
   if (staged.length) rest.set('staged', staged.join(','));
-  return send<T>('POST', `/admin/files/${fileId}/artifacts`, rest, onProgress);
+  const r = await send<T>('POST', `/admin/files/${fileId}/artifacts`, rest, part(Math.max(1, total - done)));
+  onProgress?.(100, total, total);
+  return r;
 }
 
 function sendForm<T>(path: string, form: FormData, onProgress?: ProgressFn): Promise<T> {

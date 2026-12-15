@@ -247,6 +247,8 @@ tr.drop-target td { box-shadow: inset 0 2px 0 #23883f; }
 .upload-head { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; }
 .upload-head .btn { margin-left: auto; }
 .upload-failed { color: #b91c1c; font-weight: 600; }
+.upload-head .upload-pct { margin-left: auto; font-weight: 700; font-size: 18px; color: #23883f; }
+.upload-stats { display: flex; flex-wrap: wrap; gap: 4px 14px; }
 .upload-bar { height: 8px; border-radius: 99px; background: rgba(148, 163, 184, .25); overflow: hidden; margin: 10px 0 6px; }
 .upload-bar i { display: block; height: 100%; background: #23883f; border-radius: inherit; transition: width .3s; }
 .upload-panel.busy .upload-bar i { background-image: linear-gradient(90deg, rgba(255,255,255,.0), rgba(255,255,255,.35), rgba(255,255,255,0)); background-size: 200% 100%; animation: upload-shine 1.4s linear infinite; }

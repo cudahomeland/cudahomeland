@@ -24,8 +24,24 @@ test('PDF lớn: gửi file gốc rồi kết quả xử lý riêng, file sẵn 
 
   await page.goto(`/admin/projects/${f.projects.pub}`);
   const input = page.locator('input[type=file][accept*=".pdf"]').first();
+  // Mạng chậm 4 MB/s để thấy bảng tiến độ khi đang gửi
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Network.enable');
+  await cdp.send('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: 4 * 1024 * 1024 });
   await input.setInputFiles({ name: 'ban-ve-lon.pdf', mimeType: 'application/pdf', buffer: pdf });
+
+  // Bảng tiến độ: đang xử lý trên máy (đồng hồ chạy) → gửi file gốc (%, đã gửi / tổng, tốc độ)
+  const panel = page.locator('.drawing-upload');
+  await expect(panel).toContainText('ban-ve-lon.pdf');
+  await expect(panel).toContainText(/Đã chạy \d+ giây/);
+  await expect(panel).toContainText('Đang gửi file gốc lên máy chủ', { timeout: 150_000 });
+  await expect(panel.locator('.upload-pct')).toHaveText(/^\d+%$/);
+  await expect(panel).toContainText(/Đã gửi [\d,.]+ (KB|MB) \/ [\d,.]+ MB/);
+  await expect(panel).toContainText(/\/s/);
+  await expect(page.getByRole('button', { name: 'Đang tải bản vẽ…' })).toBeDisabled();
+
   await expect(page.getByText(/Đã tải lên "ban-ve-lon\.pdf"/)).toBeVisible({ timeout: 200_000 });
+  await expect(panel).toHaveCount(0);
 
   const files: Array<{ originalName: string; status: string; metadata: Record<string, unknown> }> =
     await ok(admin.get(`${P}/admin/projects/${f.projects.pub}/files`));

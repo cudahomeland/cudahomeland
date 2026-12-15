@@ -25,6 +25,31 @@ export default function FilesSection({ projectId }: { projectId: string }) {
   const [progress, setProgress] = useState<number | null>(null);
   /** Bước xử lý bản vẽ trên trình duyệt trước khi gửi (dựng PDF, đọc DXF…) */
   const [stage, setStage] = useState<string | null>(null);
+  /** Đang tải: tên, cỡ file, lúc bắt đầu, byte đã gửi / tổng của bước hiện tại, tốc độ */
+  const [job, setJob] = useState<{ name: string; size: number; started: number } | null>(null);
+  const [bytes, setBytes] = useState<{ loaded: number; total: number } | null>(null);
+  const [speed, setSpeed] = useState<number | null>(null);
+  const samples = useRef<{ t: number; b: number }[]>([]);
+  const [, tick] = useState(0);
+  useEffect(() => {
+    if (!job) return;
+    const t = setInterval(() => tick((x) => x + 1), 1000);
+    const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ''; };
+    window.addEventListener('beforeunload', warn);
+    return () => { clearInterval(t); window.removeEventListener('beforeunload', warn); };
+  }, [job]);
+  // mỗi bước mới (xử lý → gửi file gốc → gửi kết quả) tính lại tốc độ từ đầu
+  useEffect(() => { samples.current = []; setSpeed(null); setBytes(null); }, [stage]);
+  const onProgress = useCallback((pct: number, loaded?: number, total?: number) => {
+    setProgress(pct);
+    if (loaded == null || !total) return;
+    setBytes({ loaded, total });
+    const now = Date.now();
+    const s = samples.current.filter((x) => now - x.t < 4000);
+    s.push({ t: now, b: loaded });
+    samples.current = s;
+    if (s.length > 1 && now - s[0].t > 500) setSpeed(Math.max(0, (loaded - s[0].b) / ((now - s[0].t) / 1000)));
+  }, []);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const replaceRef = useRef<string | null>(null);
@@ -61,8 +86,9 @@ export default function FilesSection({ projectId }: { projectId: string }) {
     form.append('file', file);
     if (replaceRef.current) form.append('replacesFileId', replaceRef.current);
     setProgress(0);
+    setJob({ name: file.name, size: file.size, started: Date.now() });
     try {
-      const r = await upload<MapFile & { duplicateOf: { name: string } | null }>(`/admin/projects/${projectId}/files`, form, setProgress, setStage);
+      const r = await upload<MapFile & { duplicateOf: { name: string } | null }>(`/admin/projects/${projectId}/files`, form, onProgress, setStage);
       setNotice(`Đã tải lên "${r.originalName}"${r.version > 1 ? ` (phiên bản ${r.version})` : ''}. Hệ thống đang xử lý…`
         + (r.duplicateOf ? ` Lưu ý: nội dung trùng với file "${r.duplicateOf.name}".` : ''));
       await load();
@@ -71,6 +97,7 @@ export default function FilesSection({ projectId }: { projectId: string }) {
     } finally {
       setProgress(null);
       setStage(null);
+      setJob(null);
       replaceRef.current = null;
     }
   }
@@ -120,7 +147,7 @@ export default function FilesSection({ projectId }: { projectId: string }) {
         <h2>Bản vẽ CAD/PDF/JPG & căn chỉnh</h2>
         {canManage && (
           <button className="btn small primary" disabled={progress !== null} onClick={() => pick(null)}>
-            {progress !== null ? (stage ?? `Đang tải lên ${progress}%…`) : '+ Tải bản vẽ (DXF, DWG, PDF, JPG, PNG)'}
+            {progress !== null ? 'Đang tải bản vẽ…' : '+ Tải bản vẽ (DXF, DWG, PDF, JPG, PNG)'}
           </button>
         )}
         <input ref={inputRef} type="file" accept={ACCEPT} hidden
@@ -131,6 +158,31 @@ export default function FilesSection({ projectId }: { projectId: string }) {
         Lớp chỉ được công bố sau khi người có quyền duyệt. File DWG chưa đọc trực tiếp được: mở bản vẽ trong AutoCAD → Save As → DXF rồi tải file DXF lên.
         PDF: trang có bản đồ được chuyển thành ảnh nét cao (300 dpi) rồi căn chỉnh như ảnh JPG/PNG. Hồ sơ nhiều trang: bấm <b>Chọn trang</b> để chọn trang có bản đồ.
       </p>
+      {job && progress !== null && (() => {
+        // đang xử lý trên máy (chưa gửi byte nào) → không có %, chỉ có đồng hồ chạy
+        const sending = !!bytes;
+        const pct = sending ? Math.round((bytes.loaded / bytes.total) * 100) : null;
+        const left = sending && speed && speed > 1000 ? (bytes.total - bytes.loaded) / speed : null;
+        return (
+          <div className="upload-panel busy drawing-upload" role="status" aria-live="polite">
+            <div className="upload-head">
+              <b>{stage ?? 'Đang gửi bản vẽ lên máy chủ…'}</b>
+              {pct !== null && <span className="upload-pct">{pct}%</span>}
+            </div>
+            <div className="upload-bar"><i style={{ width: `${pct ?? 100}%`, opacity: pct === null ? 0.35 : 1 }} /></div>
+            <div className="upload-stats muted small">
+              <span>{job.name} · {formatBytes(job.size)}</span>
+              {sending && <span>Đã gửi {formatBytes(bytes.loaded)} / {formatBytes(bytes.total)}</span>}
+              {sending && speed != null && <span>{formatBytes(speed)}/s</span>}
+              {left != null && <span>còn khoảng {fmtClock(left)}</span>}
+              <span>Đã chạy {fmtClock((Date.now() - job.started) / 1000)}</span>
+            </div>
+            <p className="muted small" style={{ margin: '6px 0 0' }}>
+              {sending ? 'Giữ tab này mở cho tới khi tải xong.' : 'Máy bạn đang xử lý bản vẽ (chưa gửi lên mạng) – bản vẽ lớn có thể mất vài phút, đồng hồ còn chạy là vẫn đang làm. Giữ tab này mở.'}
+            </p>
+          </div>
+        );
+      })()}
       {error && <p className="alert error">{error}</p>}
       {notice && <p className="alert ok">{notice}</p>}
 
@@ -222,4 +274,13 @@ export default function FilesSection({ projectId }: { projectId: string }) {
       )}
     </section>
   );
+}
+
+/** Giây → "45 giây", "3 phút 05 giây", "1 giờ 02 phút" */
+function fmtClock(sec: number): string {
+  const s = Math.max(0, Math.round(sec));
+  if (s < 60) return `${s} giây`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m} phút ${String(s % 60).padStart(2, '0')} giây`;
+  return `${Math.floor(m / 60)} giờ ${String(m % 60).padStart(2, '0')} phút`;
 }
