@@ -11,12 +11,12 @@ pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
 if (typeof document !== 'undefined') pdfjs.GlobalWorkerOptions.rendererSrc = rendererUrl;
 
 const TARGET_DPI = 300;
-const MAX_SIDE = 8000;
+/** Cạnh dài tối đa: A0 (3370 pt) ≈ 256 dpi, A1 = 300 dpi. Máy thiếu bộ nhớ tự lùi về các mức nhỏ hơn. */
+export const MAX_SIDE = 12000;
+export const FALLBACK_SIDES = [8000, 6000, 4096];
 /** Trình duyệt giới hạn diện tích canvas (Chrome ~268 MP, Safari ~16 MP trên iOS) → để an toàn */
-const MAX_PIXELS = 64_000_000;
+const MAX_PIXELS = 110_000_000;
 const THUMB_SIDE = 360;
-/** PNG trang PDF lớn hơn mức này (bản vẽ có ảnh màu/nét dày đặc) → dùng JPEG chất lượng cao cho nhẹ yêu cầu tải lên */
-const LARGE_PNG_BYTES = 16 * 1024 * 1024;
 export const MAX_PDF_THUMBS = 200;
 
 export interface PdfRender {
@@ -40,7 +40,7 @@ async function shrink(src: Canvas2D, maxSide: number): Promise<Blob> {
   return encode(t, 'image/jpeg', 0.8);
 }
 
-export async function pdfToPng(data: ArrayBuffer, opts: { page?: number; thumbs?: boolean; onProgress?: (msg: string) => void } = {}): Promise<PdfRender> {
+export async function pdfToPng(data: ArrayBuffer, opts: { page?: number; thumbs?: boolean; maxSide?: number; onProgress?: (msg: string) => void } = {}): Promise<PdfRender> {
   const task = pdfjs.getDocument({
     data: new Uint8Array(data),
     enableXfa: false,
@@ -94,10 +94,12 @@ export async function pdfToPng(data: ArrayBuffer, opts: { page?: number; thumbs?
     }
 
     opts.onProgress?.(`Đang dựng trang ${pageNo} của file PDF (bản vẽ CAD lớn có thể mất vài phút, trang vẫn dùng được)…`);
-    // Máy thiếu bộ nhớ (RAM/GPU) không lưu được ảnh 8000 px → dựng lại nhỏ dần thay vì báo lỗi
+    // Máy thiếu bộ nhớ (RAM/GPU) không lưu được ảnh lớn → dựng lại nhỏ dần thay vì báo lỗi.
+    // Luôn giữ PNG (không đổi sang JPEG): JPEG làm nhoè chữ và nét mảnh của bản vẽ.
     let main: Awaited<ReturnType<typeof render>> | undefined;
     let lastErr: unknown;
-    for (const side of [MAX_SIDE, 6000, 4096]) {
+    const cap = opts.maxSide ?? MAX_SIDE;
+    for (const side of [MAX_SIDE, ...FALLBACK_SIDES].filter((s) => s <= cap)) {
       try {
         main = await render(pageNo, side, TARGET_DPI, 'image/png');
         break;
@@ -108,10 +110,6 @@ export async function pdfToPng(data: ArrayBuffer, opts: { page?: number; thumbs?
       }
     }
     if (!main) throw lastErr;
-    if (main.blob.size > LARGE_PNG_BYTES) {
-      const jpg = await encode(main.canvas, 'image/jpeg', 0.92).catch(() => null);
-      if (jpg && jpg.size < main.blob.size) main.blob = jpg;
-    }
     const thumbs: Blob[] = [];
     if (opts.thumbs) {
       const n = Math.min(doc.numPages, MAX_PDF_THUMBS);

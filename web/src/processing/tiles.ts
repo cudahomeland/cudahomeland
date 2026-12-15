@@ -11,6 +11,11 @@ const MAX_DECODE_SIDE = 16384;
 const FALLBACK_DECODE_SIDE = 8192;
 const BATCH_TILES = 250;
 const BATCH_BYTES = 25 * 1024 * 1024;
+/**
+ * Ô không mất dữ liệu nặng hơn mức này (ảnh scan/ảnh chụp lưu PNG: nhiễu hạt) → nén thường chất lượng cao:
+ * nét không khác bằng mắt mà nhẹ hơn nhiều lần. Ô bản vẽ CAD (nền trắng + nét) thường chỉ 5–30 KB.
+ */
+const LOSSLESS_MAX_BYTES = 64 * 1024;
 
 type LngLat = [number, number];
 export interface TileJob {
@@ -69,6 +74,9 @@ export async function buildLayerTiles(job: TileJob, onProgress?: (msg: string) =
   const H = job.height || size.height;
   const base = await decodeScaled(blob, MAX_DECODE_SIDE, size).catch(() => decodeScaled(blob, FALLBACK_DECODE_SIDE, size));
   const s0 = base.width / W; // pixel ảnh đã giải mã / pixel ảnh gốc
+  // Bản vẽ (PDF/PNG): WebP không mất dữ liệu – chữ, số kích thước, nét mảnh giữ sắc như ảnh gốc.
+  // Ảnh chụp/scan JPEG: WebP nén thường (không mất dữ liệu sẽ nặng gấp nhiều lần mà không nét hơn).
+  const lossless = blob.type === 'image/png';
 
   // pixel gốc → mét Mercator
   const [tl, tr, , bl] = job.coordinates.map(merc);
@@ -168,7 +176,11 @@ export async function buildLayerTiles(job: TileJob, onProgress?: (msg: string) =
           let empty = true;
           for (let i = 3; i < px.length; i += 16) if (px[i] !== 0) { empty = false; break; }
           if (empty) continue; // ô trống → API trả 204
-          const tile = await encode(canvas, 'image/webp', 0.85);
+          let tile = await encode(canvas, 'image/webp', lossless ? 1 : 0.9);
+          if (lossless && tile.size > LOSSLESS_MAX_BYTES) {
+            const lossy = await encode(canvas, 'image/webp', 0.92);
+            if (lossy.size < tile.size) tile = lossy;
+          }
           if (tile.type !== 'image/webp') throw new Error('Trình duyệt này không tạo được ảnh WebP – hãy dùng Chrome, Edge hoặc Firefox để công bố lớp ảnh');
           const name = `${z}/${x}/${y}`;
           batch.set(name, tile, `${y}.webp`);

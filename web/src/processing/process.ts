@@ -1,7 +1,7 @@
 // Xử lý một bản vẽ trên trình duyệt → các trường gửi kèm khi tải lên (POST …/files) hoặc gửi sau (POST /admin/files/:id/artifacts).
 // Thay cho tiến trình gis-worker trên máy chủ cũ. Không bao giờ sửa file gốc.
 import { dxfToGeoJson } from './dxf';
-import { MAX_PDF_THUMBS, pdfToPng } from './pdf';
+import { FALLBACK_SIDES, MAX_PDF_THUMBS, MAX_SIDE, pdfToPng } from './pdf';
 import { processImage } from './raster';
 
 export type FileKind = 'dxf' | 'dwg' | 'jpg' | 'png' | 'pdf';
@@ -19,6 +19,8 @@ export interface ProcessOptions {
   pdfPage?: number;
   /** Đã có ảnh nhỏ các trang PDF (đổi trang) → không dựng lại */
   pdfThumbsDone?: number;
+  /** Giới hạn cạnh dài ảnh dựng từ PDF (mặc định 12000 px) */
+  pdfMaxSide?: number;
   onProgress?: (msg: string) => void;
 }
 
@@ -44,7 +46,7 @@ export async function processFile(blob: Blob, kind: FileKind, opts: ProcessOptio
     const notes: string[] = [];
     if (kind === 'pdf') {
       const wantThumbs = !opts.pdfThumbsDone;
-      const r = await pdfToPng(await blob.arrayBuffer(), { page: opts.pdfPage ?? 1, thumbs: wantThumbs, onProgress: opts.onProgress });
+      const r = await pdfToPng(await blob.arrayBuffer(), { page: opts.pdfPage ?? 1, thumbs: wantThumbs, maxSide: opts.pdfMaxSide, onProgress: opts.onProgress });
       raster = r.png;
       form.set('rendered', r.png, 'rendered.png');
       r.thumbs.forEach((t, i) => form.set(`page-${i + 1}`, t, `${i + 1}.jpg`));
@@ -78,6 +80,21 @@ export async function processFile(blob: Blob, kind: FileKind, opts: ProcessOptio
  */
 export async function processFileOffThread(blob: Blob, kind: FileKind, opts: ProcessOptions = {}): Promise<FormData> {
   if (typeof Worker === 'undefined' || typeof OffscreenCanvas === 'undefined') return processFile(blob, kind, opts);
+  const out = await runInWorker(blob, kind, opts);
+  // Luồng xử lý chết giữa chừng (thường do hết bộ nhớ khi dựng PDF cỡ lớn) → dựng lại một lần ở độ phân giải thấp hơn
+  if (kind === 'pdf' && out.get('crashed') && (opts.pdfMaxSide ?? MAX_SIDE) > FALLBACK_SIDES[0]) {
+    opts.onProgress?.(`Máy không đủ bộ nhớ dựng ảnh ${MAX_SIDE} px – dựng lại ở ${FALLBACK_SIDES[0]} px…`);
+    return finish(await runInWorker(blob, kind, { ...opts, pdfMaxSide: FALLBACK_SIDES[0] }));
+  }
+  return finish(out);
+}
+
+function finish(f: FormData) {
+  f.delete('crashed');
+  return f;
+}
+
+async function runInWorker(blob: Blob, kind: FileKind, opts: ProcessOptions): Promise<FormData> {
   const { onProgress, ...rest } = opts;
   const w = new Worker(new URL('./process.worker.ts', import.meta.url), { type: 'module' });
   try {
@@ -101,6 +118,7 @@ export async function processFileOffThread(blob: Blob, kind: FileKind, opts: Pro
     const out = new FormData();
     out.set('status', 'failed');
     out.set('error', `Không xử lý được bản vẽ trên trình duyệt (${(e as Error).message}). Hãy đóng bớt tab rồi thử lại.`);
+    out.set('crashed', '1');
     return out;
   } finally {
     w.terminate();

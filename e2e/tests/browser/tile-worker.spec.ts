@@ -9,12 +9,16 @@ import { noisyPdf } from '../pdf-fixtures';
 
 /** PNG RGB nhiễu W×H (khớp kích thước khai báo trong createImageLayer). */
 function noisyPng(w: number, h: number): Buffer {
-  const raw = Buffer.alloc((w * 3 + 1) * h);
+  const px = Buffer.alloc(w * h * 3);
   let s = 987654321;
-  for (let y = 0; y < h; y++) {
-    const o = y * (w * 3 + 1);
-    for (let i = 1; i <= w * 3; i++) { s = (s * 1664525 + 1013904223) >>> 0; raw[o + i] = s >>> 24; }
-  }
+  for (let i = 0; i < px.length; i++) { s = (s * 1664525 + 1013904223) >>> 0; px[i] = s >>> 24; }
+  return pngOf(w, h, px);
+}
+
+/** PNG RGB 8 bit từ điểm ảnh liền (w*h*3). */
+function pngOf(w: number, h: number, px: Buffer): Buffer {
+  const raw = Buffer.alloc((w * 3 + 1) * h);
+  for (let y = 0; y < h; y++) px.copy(raw, y * (w * 3 + 1) + 1, y * w * 3, (y + 1) * w * 3);
   const crcTable = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
   const crc = (b: Buffer) => { let c = 0xffffffff; for (const x of b) c = crcTable[(c ^ x) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
   const chunk = (type: string, data: Buffer) => {
@@ -28,10 +32,22 @@ function noisyPng(w: number, h: number): Buffer {
   return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw, { level: 1 })), chunk('IEND', Buffer.alloc(0))]);
 }
 
+/** PNG bản vẽ (nền trắng + lưới nét mảnh nhiều màu) W×H. */
+function linePng(w: number, h: number): Buffer {
+  const px = Buffer.alloc(w * h * 3, 255);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const o = (y * w + x) * 3;
+    if (x % 160 < 3 || y % 120 < 3) { px[o] = 40; px[o + 1] = 40; px[o + 2] = 40; } // ranh lô
+    else if ((x + 2 * y) % 400 < 4) { px[o] = 220; px[o + 1] = 40; px[o + 2] = 40; } // đường đỏ
+    else if ((x >> 6) % 7 === 3 && (y >> 6) % 5 === 2) { px[o] = 250; px[o + 1] = 220; px[o + 2] = 150; } // ô tô màu
+  }
+  return pngOf(w, h, px);
+}
+
 test('tab quản trị dựng tile trong Web Worker, trang vẫn phản hồi, tile có trên máy chủ', async ({ page }) => {
   test.setTimeout(180_000);
   const f = fixtures();
-  const layer = await createImageLayer(f, 'private', noisyPng(2000, 1500));
+  const layer = await createImageLayer(f, 'private', linePng(2000, 1500));
   const admin = await login(f.users.admin.email, API_URL);
   await page.context().addCookies((await admin.storageState()).cookies);
 
@@ -60,6 +76,13 @@ test('tab quản trị dựng tile trong Web Worker, trang vẫn phản hồi, t
   const r = await admin.get(`${P}/layers/${layer.layerId}/tiles/${t.z}/${t.x}/${t.y}?v=${layer.clipKey}`);
   expect(r.status()).toBe(200);
   expect(r.headers()['content-type']).toBe('image/webp');
+  // Ảnh nguồn PNG (bản vẽ) → WebP không mất dữ liệu (VP8L): chữ và nét mảnh giữ sắc
+  // (tile có nền trong suốt → khung VP8X; khối ảnh bên trong phải là VP8L, không phải VP8 nén mất dữ liệu)
+  const body = await r.body();
+  const webp = body.toString('latin1');
+  expect(body.length, 'ô bản vẽ nhẹ').toBeLessThan(64 * 1024);
+  expect(webp.includes('VP8L'), 'khối ảnh VP8L').toBe(true);
+  expect(webp.includes('VP8 '), 'không có khối VP8 nén mất dữ liệu').toBe(false);
   await admin.dispose();
 });
 

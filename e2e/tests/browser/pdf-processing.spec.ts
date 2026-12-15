@@ -53,6 +53,7 @@ async function run(page: import('@playwright/test').Page, pdf: string) {
       for (let i = 0; i < d.length; i += 4) if (d[i] < 200) dark++;
       return {
         status: form.get('status'), error: form.get('error'), rendered: (form.get('rendered') as Blob | null)?.size ?? 0,
+        renderedType: (form.get('rendered') as Blob | null)?.type ?? '', meta: JSON.parse(String(form.get('metadata') ?? '{}')),
         thumb: [bmp.width, bmp.height], darkPct: (100 * dark) / (d.length / 4), maxGap, steps,
       };
     } finally {
@@ -81,4 +82,8 @@ test('PDF có chữ (phông chuẩn): dựng được trong Web Worker', async (
   expect(result.error).toBeNull();
   expect(result.status).toBe('ready');
   expect(result.darkPct).toBeGreaterThan(0.5);
+  // Khổ A1 (1684×2384 pt): đủ 300 dpi (trước đây giới hạn 8000 px → 241 dpi), luôn PNG (không đổi sang JPEG làm nhoè chữ)
+  expect(result.meta.dpi).toBe(300);
+  expect(Math.max(result.meta.width, result.meta.height)).toBeGreaterThan(9000);
+  expect(result.renderedType).toBe('image/png');
 });
