@@ -10,11 +10,12 @@ import { VISIBILITY_LABEL } from '@/lib/api';
 import {
   fmtPrice, LEGAL_STATUS_LABEL, PROPERTY_TYPE_LABEL, SALE_STATUS_LABEL, TRANSACTION_TYPE_LABEL,
 } from '@/lib/property';
+import { youtubeVideo } from '@/lib/markdown';
 
 
 interface Values {
   code: string; title: string; propertyType: string; transactionType: string; areaM2: string; price: string;
-  pricePublic: boolean; roadWidthM: string; direction: string; lotFeature: string; saleStatus: string; legalStatus: string; description: string; visibility: string;
+  pricePublic: boolean; roadWidthM: string; direction: string; lotFeature: string; saleStatus: string; legalStatus: string; description: string; videoUrl: string; visibility: string;
   location: [number, number] | null; parcelId: string | null; parcelCode: string | null; note: string;
 }
 
@@ -25,7 +26,7 @@ function toValues(p?: AdminPropertyDetail): Values {
     pricePublic: p?.pricePublic ?? true,
     roadWidthM: p?.roadWidthM != null ? String(p.roadWidthM).replace(".", ",") : "", direction: p?.direction ?? "", lotFeature: p?.lotFeature ?? "",
     saleStatus: p?.saleStatus ?? 'available', legalStatus: p?.legalStatus ?? '',
-    description: p?.description ?? '', visibility: p?.visibility ?? 'public', location: p?.location ?? null,
+    description: p?.description ?? '', videoUrl: p?.videoUrl ?? '', visibility: p?.visibility ?? 'public', location: p?.location ?? null,
     parcelId: p?.parcelId ?? null, parcelCode: p?.parcelCode ?? null, note: '',
   };
 }
@@ -50,13 +51,16 @@ function fullBody(v: Values): Record<string, unknown> {
   if (Number.isNaN(area)) throw new Error(`Diện tích "${v.areaM2}" không hợp lệ`);
   const road = v.roadWidthM.trim() ? parseLooseNumber(v.roadWidthM.trim().replace(/s*m$/i, "")) : null;
   if (road !== null && (Number.isNaN(road) || road <= 0 || road > 500)) throw new Error(`Đường rộng "${v.roadWidthM}" không hợp lệ (số mét, ví dụ: 13,5)`);
+  if (v.videoUrl.trim() && !youtubeVideo(v.videoUrl.trim())) {
+    throw new Error('Không nhận ra link video YouTube. Mở video trên YouTube, bấm Chia sẻ → Sao chép rồi dán vào ô "Video YouTube".');
+  }
   const price = parsePriceVnd(v.price);
   if (Number.isNaN(price)) throw new Error(`Giá "${v.price}" không hợp lệ (ví dụ: 3,5 tỷ · 850 triệu · 3500000000)`);
   const full: Record<string, unknown> = {
     code: v.code.trim(), title: v.title.trim() || null, propertyType: v.propertyType, transactionType: v.transactionType,
     areaM2: area, price, pricePublic: v.pricePublic,
     roadWidthM: road, direction: v.direction || null, lotFeature: v.lotFeature || null, saleStatus: v.saleStatus, legalStatus: v.legalStatus || null,
-    description: v.description.trim() || null, visibility: v.visibility,
+    description: v.description.trim() || null, videoUrl: v.videoUrl.trim() || null, visibility: v.visibility,
     parcelId: v.parcelId,
   };
   if (v.location) full.location = v.location;
@@ -167,6 +171,12 @@ export default function PropertyEditor({ projectId, boundary, initial, perms, on
             <select {...input('visibility')}>{Object.entries(VISIBILITY_LABEL).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
           </label>
           <label className="full">Mô tả<textarea {...input('description')} rows={4} maxLength={5000} /></label>
+          <label className="full">Video YouTube <span className="muted" style={{ fontWeight: 400 }}>(không bắt buộc – dán link video, trang sản phẩm sẽ hiện khung xem video)</span>
+            <input {...input('videoUrl')} type="url" inputMode="url" maxLength={500} placeholder="https://www.youtube.com/watch?v=… hoặc https://youtu.be/…" />
+            {v.videoUrl.trim() && (youtubeVideo(v.videoUrl.trim())
+              ? <span className="muted" style={{ fontWeight: 400 }}>✓ Đã nhận ra video YouTube</span>
+              : <span style={{ fontWeight: 400, color: "#b91c1c" }}>Không nhận ra link video YouTube</span>)}
+          </label>
           {!creating && (
             <label className="full">Ghi chú cho lần sửa này <span className="muted" style={{ fontWeight: 400 }}>(lưu vào lịch sử, ví dụ: số phiếu cọc)</span>
               <input value={v.note} maxLength={500} onChange={(e) => set('note', e.target.value)} disabled={!perms.core && !perms.sale} />

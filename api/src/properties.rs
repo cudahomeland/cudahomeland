@@ -32,7 +32,7 @@ pub fn columns(public_only: bool) -> String {
     format!(
         "pr.id, pr.project_id, p.name AS project_name, p.code AS project_code, pr.parcel_id, pr.code, pr.title, pr.property_type,
          pr.transaction_type, pr.area_m2, {} AS price, pr.price_public, pr.sale_status, pr.legal_status, pr.road_width_m, pr.direction,
-         pr.lot_feature, pr.contact_phone, pr.description, pr.attributes, pr.status, pr.visibility, pr.lng, pr.lat,
+         pr.lot_feature, pr.contact_phone, pr.description, pr.video_url, pr.attributes, pr.status, pr.visibility, pr.lng, pr.lat,
          pc.parcel_code, pc.block,
          (SELECT m.id FROM property_media m WHERE m.property_id = pr.id AND m.kind = 'image' AND m.archived_at IS NULL{}
            ORDER BY m.is_cover DESC, m.sort_order, m.created_at LIMIT 1) AS cover_id,
@@ -71,6 +71,7 @@ pub fn to_admin(r: &Value) -> Value {
     o.insert("pricePublic".into(), json!(r.b("price_public")));
     o.insert("parcelId".into(), json!(r.os("parcel_id")));
     o.insert("description".into(), json!(r.os("description")));
+    o.insert("videoUrl".into(), json!(r.os("video_url")));
     o.insert("attributes".into(), r.j("attributes", json!({})));
     o.insert("hasFootprint".into(), json!(r.b("has_footprint")));
     o.insert("publishedAt".into(), json!(r.os("published_at")));
@@ -383,6 +384,7 @@ pub async fn detail(c: &mut Ctx, id: &str) -> ApiResult<Response> {
     let mut v = to_summary(&r);
     let o = v.as_object_mut().unwrap();
     o.insert("description".into(), json!(r.os("description")));
+    o.insert("videoUrl".into(), json!(r.os("video_url")));
     o.insert("attributes".into(), r.j("attributes", json!({})));
     o.insert("projectName".into(), json!(r.s("project_name")));
     o.insert("shape".into(), r.j("shape", Value::Null));
@@ -401,9 +403,9 @@ pub async fn detail(c: &mut Ctx, id: &str) -> ApiResult<Response> {
 
 // ---------------------------------------------------------------- Dữ liệu nhập (form / hàng loạt / file)
 
-pub const SIMPLE_COLS: [&str; 16] = [
+pub const SIMPLE_COLS: [&str; 17] = [
     "code", "title", "property_type", "transaction_type", "area_m2", "price", "price_public", "sale_status", "legal_status", "road_width_m",
-    "direction", "lot_feature", "description", "contact_phone", "visibility", "parcel_id",
+    "direction", "lot_feature", "description", "contact_phone", "visibility", "parcel_id", "video_url",
 ];
 const TRACKED: [&str; 15] = [
     "code", "property_type", "transaction_type", "area_m2", "price", "price_public", "sale_status", "legal_status", "road_width_m", "direction",
@@ -507,6 +509,24 @@ fn str_field(b: &Value, key: &str, max: usize, nullable: bool) -> ApiResult<Opti
     }
 }
 
+/// Link video YouTube hợp lệ: http(s), máy chủ youtube.com / youtu.be / youtube-nocookie.com, có mã video.
+fn is_youtube_url(s: &str) -> bool {
+    let Some(rest) = s.strip_prefix("https://").or_else(|| s.strip_prefix("http://")) else { return false };
+    if s.chars().any(|c| c.is_whitespace() || c == '"' || c == '<' || c == '>') {
+        return false;
+    }
+    let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
+    let host = host.trim_start_matches("www.").trim_start_matches("m.").to_ascii_lowercase();
+    match host.as_str() {
+        "youtu.be" => !path.is_empty(),
+        "youtube.com" | "youtube-nocookie.com" | "music.youtube.com" => {
+            path.starts_with("watch?") && path.contains("v=")
+                || ["shorts/", "live/", "embed/"].iter().any(|p| path.len() > p.len() && path.starts_with(p))
+        }
+        _ => false,
+    }
+}
+
 /// Body JSON (camelCase) → PropInput.
 pub fn from_body(b: &Value) -> ApiResult<PropInput> {
     let mut i = PropInput::default();
@@ -560,6 +580,13 @@ pub fn from_body(b: &Value) -> ApiResult<PropInput> {
     if let Some(v) = str_field(b, "contactPhone", 30, true)? {
         i.set("contact_phone", match v.as_str() {
             Some(s) => json!(normalize_contact_phone(s)?),
+            None => Value::Null,
+        });
+    }
+    if let Some(v) = str_field(b, "videoUrl", 500, true)? {
+        i.set("video_url", match v.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+            Some(s) if is_youtube_url(s) => json!(s),
+            Some(_) => return bad("Link video phải là link YouTube (youtube.com/watch?v=…, youtu.be/…, youtube.com/shorts/…)"),
             None => Value::Null,
         });
     }

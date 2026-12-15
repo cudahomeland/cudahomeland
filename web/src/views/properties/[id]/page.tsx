@@ -11,6 +11,7 @@ import {
 } from '@/lib/property';
 import { formatBytes } from '@/lib/api';
 import { ContactPanel } from '@/components/AgentContact';
+import { youtubeVideo } from '@/lib/markdown';
 
 const API = process.env.NEXT_PUBLIC_API_URL || '/api/v1';
 
@@ -99,6 +100,7 @@ export default function PublicPropertyPage() {
               </dl>
             </div>
             <ContactPanel contactPhone={p.contactPhone} agent={p.agent} />
+            <PropertyVideo url={p.videoUrl} />
             {p.panoramas.length > 0 && (
               <div className="pd-card">
                 <h2>Ảnh 360</h2>
@@ -223,4 +225,23 @@ function MiniMap({ p }: { p: PropertyDetail }) {
     return () => m.remove();
   }, [p]);
   return <div ref={ref} className="pd-map" />;
+}
+
+/** Khung xem video YouTube của sản phẩm (giữa "Liên hệ" và "Vị trí"); link không phải YouTube → không hiện. */
+function PropertyVideo({ url }: { url?: string | null }) {
+  const vid = url ? youtubeVideo(url) : null;
+  if (!vid) return null;
+  const src = `https://www.youtube-nocookie.com/embed/${vid.id}?rel=0${vid.start ? `&start=${vid.start}` : ''}`;
+  return (
+    <div className="pd-card pd-video">
+      <h2>Video</h2>
+      <div className={`md-video${vid.short ? ' short' : ''}`}>
+        <div className="md-video-frame">
+          <iframe src={src} title="Video sản phẩm" loading="lazy" allowFullScreen
+            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+            referrerPolicy="strict-origin-when-cross-origin" />
+        </div>
+      </div>
+    </div>
+  );
 }

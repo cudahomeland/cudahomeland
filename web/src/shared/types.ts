@@ -490,6 +490,8 @@ export interface PropertyAgent {
 
 export interface PropertyDetail extends PropertySummary {
   description: string | null;
+  /** Link video YouTube (hiện khung xem video trên trang sản phẩm) */
+  videoUrl?: string | null;
   attributes: Record<string, unknown>;
   projectName: string;
   /** Hình lô hoặc vùng riêng của sản phẩm (nếu có) */
@@ -512,6 +514,8 @@ export interface AdminProperty extends PropertySummary {
   pricePublic: boolean;
   parcelId: string | null;
   description: string | null;
+  /** Link video YouTube (hiện khung xem video trên trang sản phẩm) */
+  videoUrl?: string | null;
   attributes: Record<string, unknown>;
   hasFootprint: boolean;
   publishedAt: string | null;
