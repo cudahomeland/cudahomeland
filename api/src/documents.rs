@@ -50,13 +50,15 @@ fn columns(only_public: bool) -> String {
             SELECT p.id, p.name FROM document_projects dp JOIN projects p ON p.id = dp.project_id
              WHERE dp.document_id = d.id{} ORDER BY p.name) x) AS projects,
          d.file_name, d.file_ext, d.file_size, d.file_key, d.file_version, d.status, d.published_at, d.download_count,
-         d.created_at, d.updated_at, u.full_name AS author_name,
+         d.created_at, d.updated_at, d.sort_order, u.full_name AS author_name,
          (SELECT json_group_array(json_object('id', f.id, 'name', f.file_name, 'ext', f.file_ext, 'size', f.file_size, 'key', f.file_key)) FROM (
             SELECT * FROM document_files WHERE document_id = d.id ORDER BY position, created_at) f) AS extra_files",
         if only_public { format!(" AND {PUBLIC_PROJECT}") } else { String::new() }
     )
 }
 const FROM: &str = "documents d LEFT JOIN users u ON u.id = d.created_by";
+/** Thứ tự hiển thị (trang công khai và quản trị như nhau): thứ tự tự sắp → mới đăng/tạo trước. */
+const ORDER: &str = "d.sort_order IS NULL, d.sort_order, COALESCE(d.published_at, d.created_at) DESC, d.id";
 
 struct DocFile {
     id: String,
@@ -114,6 +116,7 @@ fn to_admin(r: &Value) -> Value {
     v["fileVersion"] = json!(r.i("file_version"));
     v["authorName"] = json!(r.os("author_name"));
     v["createdAt"] = json!(r.s("created_at"));
+    v["sortOrder"] = json!(r.oi("sort_order"));
     v
 }
 
@@ -156,7 +159,7 @@ pub async fn list(c: &mut Ctx) -> ApiResult<Response> {
     let w = where_.join(" AND ");
     let total = first(&c.db, &format!("SELECT count(*) AS n FROM {FROM} WHERE {w}"), &params).await?.map(|r| r.i("n")).unwrap_or(0);
     params.extend(p![limit, offset]);
-    let rows = query(&c.db, &format!("SELECT {} FROM {FROM} WHERE {w} ORDER BY d.published_at DESC, d.id LIMIT ? OFFSET ?", columns(true)), &params).await?;
+    let rows = query(&c.db, &format!("SELECT {} FROM {FROM} WHERE {w} ORDER BY {ORDER} LIMIT ? OFFSET ?", columns(true)), &params).await?;
     json_ok(&page(rows.iter().map(to_summary).collect(), total, limit, offset))
 }
 
@@ -314,8 +317,16 @@ pub async fn admin_list(c: &mut Ctx) -> ApiResult<Response> {
     let w = where_.join(" AND ");
     let total = first(&c.db, &format!("SELECT count(*) AS n FROM {FROM} WHERE {w}"), &params).await?.map(|r| r.i("n")).unwrap_or(0);
     params.extend(p![limit, offset]);
-    let rows = query(&c.db, &format!("SELECT {} FROM {FROM} WHERE {w} ORDER BY d.updated_at DESC LIMIT ? OFFSET ?", columns(false)), &params).await?;
-    json_ok(&page(rows.iter().map(to_admin).collect(), total, limit, offset))
+    let rows = query(&c.db, &format!("SELECT {} FROM {FROM} WHERE {w} ORDER BY {ORDER} LIMIT ? OFFSET ?", columns(false)), &params).await?;
+    // Số thứ tự trong toàn kho (cả khi đang lọc) – đúng số dùng khi gõ để đổi thứ tự
+    let all = query(&c.db, &format!("SELECT d.id FROM documents d ORDER BY {ORDER}"), &[]).await?;
+    let pos: std::collections::HashMap<String, usize> = all.iter().enumerate().map(|(i, r)| (r.s("id"), i + 1)).collect();
+    let items = rows.iter().map(|r| {
+        let mut v = to_admin(r);
+        v["position"] = json!(pos.get(&r.s("id")));
+        v
+    });
+    json_ok(&page(items.collect(), total, limit, offset))
 }
 
 async fn load(c: &Ctx, u: &crate::auth::AuthUser, id: &str) -> ApiResult<Value> {
@@ -356,6 +367,55 @@ fn validate(b: &Value, creating: bool) -> ApiResult<()> {
     Ok(())
 }
 
+/**
+ * Đổi thứ tự (POST /admin/documents/:id/move): {"beforeId": X} đặt ngay trước X, {"afterId": X} ngay sau X,
+ * {"position": "top"|"bottom"|n} (n = số thứ tự, 1 là đầu). Đánh số lại toàn bộ kho 10, 20, 30… theo thứ tự hiện tại (gồm cả nháp, lưu trữ).
+ */
+pub async fn move_doc(c: &mut Ctx, id: &str) -> ApiResult<Response> {
+    let u = c.require("documents.manage")?;
+    if !is_uuid(id) {
+        return not_found("Không tìm thấy tài liệu");
+    }
+    let b = c.body().await?;
+    let id = id.to_lowercase();
+    let rows = query(&c.db, &format!("SELECT d.id, d.title, d.sort_order FROM documents d ORDER BY {ORDER}"), &[]).await?;
+    let mut ids: Vec<String> = rows.iter().map(|r| r.s("id")).collect();
+    let Some(from) = ids.iter().position(|x| *x == id) else { return not_found("Không tìm thấy tài liệu") };
+    let moving = ids.remove(from);
+    let target = |key: &str| -> ApiResult<Option<usize>> {
+        match b.get(key).and_then(Value::as_str) {
+            None => Ok(None),
+            Some(t) => ids.iter().position(|x| x.eq_ignore_ascii_case(t)).map(Some).ok_or_else(|| ApiError::BadRequest("Tài liệu đích không tồn tại".into())),
+        }
+    };
+    let at = if let Some(i) = target("beforeId")? {
+        i
+    } else if let Some(i) = target("afterId")? {
+        i + 1
+    } else {
+        match b.get("position") {
+            Some(Value::String(s)) if s == "top" => 0,
+            Some(Value::String(s)) if s == "bottom" => ids.len(),
+            // số thứ tự gõ tay (1 = đầu); lớn hơn số tài liệu → xuống cuối
+            Some(Value::Number(n)) if n.as_i64().is_some_and(|n| n >= 1) => (n.as_i64().unwrap() as usize - 1).min(ids.len()),
+            _ => return bad("Cần beforeId, afterId hoặc position (số thứ tự từ 1, top, bottom)"),
+        }
+    };
+    ids.insert(at, moving);
+    let old: std::collections::HashMap<String, Option<i64>> = rows.iter().map(|r| (r.s("id"), r.oi("sort_order"))).collect();
+    let mut stmts = vec![];
+    for (i, d) in ids.iter().enumerate() {
+        let n = (i as i64 + 1) * 10;
+        if old.get(d).copied().flatten() != Some(n) {
+            stmts.push(("UPDATE documents SET sort_order = ? WHERE id = ?".to_string(), p![n, d]));
+        }
+    }
+    let title = rows.iter().find(|r| r.s("id") == id).map(|r| r.s("title")).unwrap_or_default();
+    stmts.push(c.audit_stmt(Some(&u.id), "document.move", "document", Some(&id), json!({ "title": title, "from": from + 1, "to": at + 1 })));
+    batch(&c.db, stmts).await?;
+    json_ok(&json!({ "ok": true, "position": at + 1, "total": ids.len() }))
+}
+
 pub async fn create(c: &mut Ctx) -> ApiResult<Response> {
     let u = c.require("documents.manage")?;
     let b = c.body().await?;
@@ -369,7 +429,9 @@ pub async fn create(c: &mut Ctx) -> ApiResult<Response> {
     let title = b["title"].as_str().unwrap().trim().to_string();
     let desc = opt_str(&b, "description")?.flatten().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
     let mut stmts = vec![(
-        "INSERT INTO documents (id, title, description, category, created_by, updated_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)".to_string(),
+        // Đã có thứ tự tự sắp → tài liệu mới đứng đầu; chưa sắp bao giờ → theo ngày như cũ (NULL)
+        "INSERT INTO documents (id, title, description, category, created_by, updated_by, created_at, updated_at, sort_order)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, (SELECT MIN(sort_order) - 10 FROM documents))".to_string(),
         p![&id, &title, desc, b.get("category").and_then(Value::as_str).unwrap_or("khac"), &u.id, &u.id, &now, &now],
     )];
     for pid in &pids {

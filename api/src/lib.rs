@@ -210,6 +210,7 @@ async fn route(c: &mut Ctx, m: &str, s: &[&str]) -> ApiResult<Response> {
         ("POST", ["admin", "documents", id, "unpublish"]) => documents::set_status(c, id, "draft").await,
         ("POST", ["admin", "documents", id, "restore"]) => documents::set_status(c, id, "draft").await,
         ("POST", ["admin", "documents", id, "archive"]) => documents::set_status(c, id, "archived").await,
+        ("POST", ["admin", "documents", id, "move"]) => documents::move_doc(c, id).await,
         ("POST", ["admin", "documents", id, "file"]) => documents::upload_file(c, id).await,
         ("POST", ["admin", "documents", id, "files"]) => documents::add_file(c, id).await,
         ("DELETE", ["admin", "documents", id, "files", fid]) => documents::remove_file(c, id, fid).await,

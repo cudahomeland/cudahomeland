@@ -877,6 +877,10 @@ export interface DocumentGroups {
 }
 
 export interface AdminDocument extends DocumentSummary {
+  /** Thứ tự tự sắp trong Kho tài liệu (null = theo ngày) */
+  sortOrder?: number | null;
+  /** Số thứ tự trong toàn kho (1 = đầu) */
+  position?: number;
   status: DocumentStatus;
   fileVersion: number;
   authorName: string | null;

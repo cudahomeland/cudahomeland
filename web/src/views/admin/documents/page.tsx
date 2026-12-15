@@ -45,6 +45,25 @@ export default function AdminDocumentsPage() {
     setOffset(0);
   };
   const items = data?.items ?? [];
+  const [moving, setMoving] = useState(false);
+  const [dragId, setDragId] = useState<string | null>(null);
+  const [dropAt, setDropAt] = useState<string | null>(null);
+
+  /** Đổi thứ tự: hiện ngay trên bảng rồi lưu lên máy chủ (thứ tự này áp dụng cho trang Kho tài liệu công khai). */
+  async function move(id: string, body: { beforeId?: string; afterId?: string; position?: 'top' | number }) {
+    if (moving || !data) return;
+    const list = items.filter((d) => d.id !== id);
+    const it = items.find((d) => d.id === id)!;
+    // số gõ tay là vị trí trong toàn kho → chỉ xếp lại ngay khi bảng đang hiện toàn kho; còn lại chờ tải lại
+    const whole = !Object.values(f).some(Boolean) && offset === 0;
+    const at = body.position === 'top' ? 0 : typeof body.position === 'number' ? (whole ? Math.min(list.length, body.position - 1) : -1) : body.beforeId ? list.findIndex((d) => d.id === body.beforeId) : list.findIndex((d) => d.id === body.afterId) + 1;
+    if (at >= 0 && at <= list.length) { list.splice(at, 0, it); setData({ ...data, items: list }); }
+    setMoving(true);
+    try { await api(`/admin/documents/${id}/move`, { method: 'POST', body }); setError(null); }
+    catch (e) { setError((e as Error).message); }
+    finally { await load(); setMoving(false); } // khoá thao tác tới khi bảng có số thứ tự mới từ máy chủ
+  }
+  const stop = (e: React.SyntheticEvent) => e.stopPropagation();
 
   if (!canManage) return <p className="alert error">Tài khoản của bạn không có quyền quản lý kho tài liệu.</p>;
 
@@ -78,17 +97,42 @@ export default function AdminDocumentsPage() {
           </select>
         </div>
         {error && <p className="alert error">{error}</p>}
+        {items.length > 1 && <p className="muted" style={{ margin: '0 0 8px', fontSize: 13 }}>Gõ số thứ tự rồi nhấn Enter (1 = đầu tiên), kéo biểu tượng ⋮⋮ hoặc bấm ↑ ↓ ⤒ để sắp thứ tự – trang Kho tài liệu công khai hiển thị đúng thứ tự này.</p>}
 
         {!data ? <p className="muted">Đang tải…</p> : items.length === 0 ? (
           <p className="muted">Chưa có tài liệu nào{Object.values(f).some(Boolean) ? ' phù hợp bộ lọc' : ''}. Bấm <b>+ Thêm tài liệu</b> để bắt đầu.</p>
         ) : (
           <table className="table compact listing">
             <thead>
-              <tr><th>File</th><th>Tên tài liệu</th><th>Dự án</th><th>Loại</th><th>Trạng thái</th><th className="num">Lượt tải</th><th>Cập nhật</th></tr>
+              <tr><th title="Kéo ⋮⋮ hoặc bấm ↑ ↓ để đổi thứ tự hiển thị trên Kho tài liệu">Thứ tự</th><th>File</th><th>Tên tài liệu</th><th>Dự án</th><th>Loại</th><th>Trạng thái</th><th className="num">Lượt tải</th><th>Cập nhật</th></tr>
             </thead>
             <tbody>
-              {items.map((d) => (
-                <tr key={d.id} className="clickable" onClick={() => router.push(`/admin/documents/${d.id}`)}>
+              {items.map((d, i) => (
+                <tr key={d.id} className={`clickable${dragId === d.id ? ' dragging' : ''}${dropAt === d.id && dragId !== d.id ? ' drop-target' : ''}`}
+                  onClick={() => router.push(`/admin/documents/${d.id}`)}
+                  onDragOver={(e) => { if (dragId) { e.preventDefault(); setDropAt(d.id); } }}
+                  onDragLeave={() => setDropAt((x) => (x === d.id ? null : x))}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    const from = items.findIndex((x) => x.id === dragId);
+                    if (dragId && dragId !== d.id) void move(dragId, from < i ? { afterId: d.id } : { beforeId: d.id });
+                    setDragId(null); setDropAt(null);
+                  }}>
+                  <td className="doc-order" onClick={stop}>
+                    <span className="drag-handle" draggable={!moving} title="Kéo để đổi thứ tự"
+                      onDragStart={(e) => { setDragId(d.id); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', d.id); }}
+                      onDragEnd={() => { setDragId(null); setDropAt(null); }}>⋮⋮</span>
+                    <PosInput key={`${d.id}-${d.position}`} pos={d.position ?? offset + i + 1} max={Math.max(d.position ?? 0, data?.total ?? items.length)} title={d.title} disabled={moving}
+                      onSet={(n) => move(d.id, { position: n })} />
+                    <span className="doc-move">
+                      <button type="button" className="btn small" disabled={moving || i === 0} title="Lên một bậc" aria-label={`Đưa "${d.title}" lên`}
+                        onClick={() => move(d.id, { beforeId: items[i - 1].id })}>↑</button>
+                      <button type="button" className="btn small" disabled={moving || i === items.length - 1} title="Xuống một bậc" aria-label={`Đưa "${d.title}" xuống`}
+                        onClick={() => move(d.id, { afterId: items[i + 1].id })}>↓</button>
+                      <button type="button" className="btn small" disabled={moving || (d.position ?? offset + i + 1) === 1} title="Đưa lên đầu" aria-label={`Đưa "${d.title}" lên đầu`}
+                        onClick={() => move(d.id, { position: 'top' })}>⤒</button>
+                    </span>
+                  </td>
                   <td>{d.fileExt ? <FileBadge ext={d.fileExt} /> : <span className="muted small">Chưa có</span>}</td>
                   <td><b>{d.title}</b>{d.fileName && <div className="muted" style={{ fontSize: 12 }}>
                     {d.files.length > 1
@@ -114,5 +158,25 @@ export default function AdminDocumentsPage() {
         )}
       </section>
     </div>
+  );
+}
+
+/** Ô số thứ tự: gõ số rồi Enter (hoặc bấm ra ngoài) → chuyển tài liệu tới vị trí đó; Esc → huỷ. */
+function PosInput({ pos, max, title, disabled, onSet }: { pos: number; max: number; title: string; disabled: boolean; onSet: (n: number) => void }) {
+  const [v, setV] = useState(String(pos));
+  const commit = () => {
+    const n = Math.round(Number(v));
+    if (!Number.isFinite(n) || n < 1) { setV(String(pos)); return; }
+    const to = Math.min(n, max);
+    if (to !== pos) onSet(to); else setV(String(pos));
+  };
+  return (
+    <input className="doc-pos" type="number" min={1} max={max} step={1} value={v} disabled={disabled}
+      aria-label={`Số thứ tự của "${title}"`} title="Gõ số thứ tự rồi nhấn Enter (1 = đầu tiên)"
+      onChange={(e) => setV(e.target.value)} onFocus={(e) => e.target.select()} onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') { e.preventDefault(); (e.target as HTMLInputElement).blur(); }
+        if (e.key === 'Escape') { setV(String(pos)); (e.target as HTMLInputElement).blur(); }
+      }} />
   );
 }
