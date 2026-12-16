@@ -109,51 +109,6 @@ function withPriceTags(fc: GeoJsonFeatureCollection): GeoJsonFeatureCollection {
 }
 const PROJECT_LAYERS = new Set(['project-point', 'project-selected', 'project-label', 'boundaries-fill', 'boundaries-line', 'boundaries-selected']);
 
-// ---- Lô đất quy hoạch (chia lô) của dự án công khai ----
-/** Hiện lô từ mức zoom này (khớp PUBLIC_PARCEL_MIN_ZOOM của API) */
-export const PARCEL_MIN_ZOOM = 15;
-/** Hiện mã lô từ mức zoom này */
-const PARCEL_LABEL_MIN_ZOOM = 17.5;
-/** Nghiêng bản đồ quá góc này thì lô dựng thành khối 3D theo số tầng */
-const PARCEL_3D_PITCH = 20;
-/** Chiều cao một tầng (m) khi dựng khối; lô không ghi số tầng dựng 1 tầng */
-const FLOOR_HEIGHT_M = 3.6;
-const PARCEL_LAYERS = new Set(['parcel-fill', 'parcel-3d']);
-/** Màu theo loại đất khi lô chưa gắn sản phẩm đang bán (nhạt, không trùng màu trạng thái bán) */
-const LAND_USE_COLOR: Record<string, string> = { 'Liền kề': '#fde68a', 'Biệt thự': '#fdba74', 'Shophouse': '#f9a8d4', 'Nhà ở': '#fde68a' };
-function parcelColorExpr(): unknown[] {
-  return ['case', ['has', 'saleStatus'], saleStatusColorExpr(),
-    ['match', ['get', 'landUse'], ...Object.entries(LAND_USE_COLOR).flat(), '#e2e8f0']];
-}
-
-/** Mã lô ngắn để ghi lên bản đồ: bỏ tiền tố phân khu ("A1.2-LK01_07" → "LK01_07") khi ô đất có cùng tiền tố. */
-function withParcelLabels(fc: GeoJsonFeatureCollection): GeoJsonFeatureCollection {
-  return { ...fc, features: fc.features.map((f) => {
-    const p = (f.properties ?? {}) as Record<string, unknown>;
-    const code = String(p.parcelCode ?? '');
-    const zone = String(p.block ?? '').split('-')[0];
-    const label = zone && code.startsWith(`${zone}-`) ? code.slice(zone.length + 1) : code;
-    // Bỏ khoá rỗng để biểu thức ['has', …] của MapLibre đúng
-    const props = Object.fromEntries(Object.entries({ ...p, label }).filter(([, v]) => v !== null && v !== undefined));
-    return { ...f, properties: props };
-  }) };
-}
-
-function parcelPopupHtml(p: Record<string, unknown>) {
-  const area = p.areaM2 === null || p.areaM2 === undefined ? '' : `${Number(p.areaM2).toLocaleString('vi-VN', { maximumFractionDigits: 1 })} m²`;
-  const rows: [string, string][] = [
-    ['Ô đất', String(p.block ?? '')],
-    ['Loại', String(p.landUse ?? '')],
-    ['Diện tích', area],
-    ['Tầng cao', p.floors ? `${p.floors} tầng` : ''],
-  ];
-  const table = rows.filter(([, v]) => v).map(([k, v]) => `<tr><th>${escapeHtml(k)}</th><td>${escapeHtml(v)}</td></tr>`).join('');
-  return `<div class="pop parcel-pop"><strong>Lô ${escapeHtml(String(p.parcelCode ?? ''))}</strong>
-    ${table ? `<table>${table}</table>` : ''}
-    <div class="muted">Lô theo quy hoạch chia lô 1/500 – chưa có tin đăng bán.</div>
-    <a class="more" href="/lien-he">Hỏi thông tin lô này →</a></div>`;
-}
-
 function escapeHtml(s: string) {
   return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 }
@@ -225,47 +180,6 @@ export default function MapView(props: MapViewProps) {
       (m.getSource('prop-shapes') as GeoJSONSource | undefined)?.setData(shapes as never);
       propsRef.current.onPropertiesTruncated?.(!!pts.truncated);
     }).catch(() => undefined);
-  };
-
-  // ---- Lô đất quy hoạch: tải theo vùng nhìn (nới rộng 50% mỗi phía, kéo nhẹ trong vùng đã tải thì không tải lại) ----
-  const parcelCtrl = useRef<AbortController | null>(null);
-  const parcelBox = useRef<BBox | null>(null);
-  const loadParcels = useRef<() => void>(() => undefined);
-  loadParcels.current = () => {
-    const m = mapRef.current;
-    if (!m) return;
-    const src = m.getSource('parcels') as GeoJSONSource | undefined;
-    if (m.getZoom() < PARCEL_MIN_ZOOM) {
-      parcelCtrl.current?.abort();
-      if (parcelBox.current) { src?.setData(EMPTY as never); parcelBox.current = null; }
-      return;
-    }
-    const v = boundsOf(m);
-    const have = parcelBox.current;
-    if (have && v[0] >= have[0] && v[1] >= have[1] && v[2] <= have[2] && v[3] <= have[3]) return;
-    const dx = (v[2] - v[0]) / 2, dy = (v[3] - v[1]) / 2;
-    const want = clampBBox([v[0] - dx, v[1] - dy, v[2] + dx, v[3] + dy]);
-    parcelCtrl.current?.abort();
-    const ctrl = new AbortController();
-    parcelCtrl.current = ctrl;
-    fetch(`${API}/parcels?bbox=${bboxToParam(want)}&zoom=${Math.floor(m.getZoom())}`, { signal: ctrl.signal })
-      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
-      .then((fc: GeoJsonFeatureCollection & { truncated?: boolean }) => {
-        src?.setData(withParcelLabels(fc) as never);
-        // Bị cắt bớt: không coi là đã tải đủ vùng → lần di chuyển sau tải lại theo vùng mới
-        parcelBox.current = fc.truncated ? null : want;
-      })
-      .catch(() => undefined);
-  };
-
-  /** Nghiêng bản đồ: lô thành khối 3D; nhìn thẳng: lô phẳng (rẻ hơn, viền rõ) */
-  const syncParcel3d = useRef<() => void>(() => undefined);
-  syncParcel3d.current = () => {
-    const m = mapRef.current;
-    if (!m || !m.getLayer('parcel-3d')) return;
-    const tilted = m.getPitch() > PARCEL_3D_PITCH;
-    m.setLayoutProperty('parcel-3d', 'visibility', tilted ? 'visible' : 'none');
-    m.setLayoutProperty('parcel-fill', 'visibility', tilted ? 'none' : 'visible');
   };
 
   /** Tô sáng sản phẩm đang chọn (viền điểm, viền lô, nhãn giá vàng); '' = bỏ chọn */
@@ -389,25 +303,6 @@ export default function MapView(props: MapViewProps) {
       m.addLayer({ id: 'project-label', type: 'symbol', source: 'projects', minzoom: 9, filter: ['!', ['has', 'point_count']],
         layout: { 'text-field': ['get', 'name'], 'text-font': LABEL_FONT, 'text-size': 13, 'text-offset': [0, 1.4], 'text-anchor': 'top' },
         paint: { 'text-color': '#ffffff', 'text-halo-color': '#0f172a', 'text-halo-width': 1.5 } });
-      // Lô đất quy hoạch: nằm trên ảnh quy hoạch, dưới ranh giới/điểm dự án và sản phẩm
-      m.addSource('parcels', { type: 'geojson', data: EMPTY as never, promoteId: 'id' });
-      m.addLayer({ id: 'parcel-fill', type: 'fill', source: 'parcels', minzoom: PARCEL_MIN_ZOOM,
-        paint: { 'fill-color': parcelColorExpr() as never, 'fill-opacity': ['interpolate', ['linear'], ['zoom'], 15, 0.45, 18, 0.6] } }, 'boundaries-line');
-      m.addLayer({ id: 'parcel-3d', type: 'fill-extrusion', source: 'parcels', minzoom: PARCEL_MIN_ZOOM, layout: { visibility: 'none' },
-        paint: {
-          'fill-extrusion-color': parcelColorExpr() as never,
-          'fill-extrusion-height': ['*', ['coalesce', ['get', 'floors'], 1], FLOOR_HEIGHT_M],
-          'fill-extrusion-opacity': 0.85,
-        } }, 'boundaries-line');
-      m.addLayer({ id: 'parcel-line', type: 'line', source: 'parcels', minzoom: PARCEL_MIN_ZOOM,
-        paint: { 'line-color': '#ffffff', 'line-opacity': 0.9, 'line-width': ['interpolate', ['linear'], ['zoom'], 15, 0.3, 18, 1, 20, 1.6] } }, 'boundaries-line');
-      m.addLayer({ id: 'parcel-selected', type: 'line', source: 'parcels', filter: ['==', ['get', 'id'], ''],
-        paint: { 'line-color': '#facc15', 'line-width': 3 } }, 'boundaries-line');
-      m.addLayer({ id: 'parcel-label', type: 'symbol', source: 'parcels', minzoom: PARCEL_LABEL_MIN_ZOOM,
-        layout: { 'text-field': ['get', 'label'], 'text-font': LABEL_FONT, 'text-size': ['interpolate', ['linear'], ['zoom'], 17.5, 9, 20, 13], 'text-padding': 1 },
-        paint: { 'text-color': '#1f2937', 'text-halo-color': '#ffffff', 'text-halo-width': 1.2 } }, 'boundaries-line');
-      m.on('pitchend', () => syncParcel3d.current());
-      syncParcel3d.current();
       // Sản phẩm: hình lô (zoom lớn) + điểm gom cụm, màu theo trạng thái bán
       m.addSource('prop-shapes', { type: 'geojson', data: EMPTY as never });
       m.addSource('props', { type: 'geojson', data: EMPTY as never, cluster: true, clusterRadius: 40, clusterMaxZoom: 15 });
@@ -473,13 +368,12 @@ export default function MapView(props: MapViewProps) {
     // Một bộ xử lý click: ưu tiên đối tượng nằm trên cùng
     const popup = new Popup({ maxWidth: '320px', offset: 10 });
     popupRef.current = popup;
-    popup.on('close', () => { if (m.getLayer('parcel-selected')) m.setFilter('parcel-selected', ['==', ['get', 'id'], '']); });
     m.on('click', (e) => {
       if (propsRef.current.drawing) return;
       // Ưu tiên: điểm/cụm dự án → đối tượng của lớp → ranh giới dự án (ranh giới phủ rộng nên xét sau cùng)
       const hits = m.queryRenderedFeatures(e.point);
       const rank = (id: string) => (id === 'pano-point' ? -1 : id === 'prop-point' || id === 'prop-price' || id === 'prop-price-selected' || id === 'prop-clusters' ? 0 : id === 'prop-shape-fill' ? 1
-        : PARCEL_LAYERS.has(id) ? 1.5 : id === 'clusters' || id.startsWith('project-') ? 2 : id.startsWith('lyr-') ? 3 : id.startsWith('boundaries') ? 4 : 9);
+        : id === 'clusters' || id.startsWith('project-') ? 2 : id.startsWith('lyr-') ? 3 : id.startsWith('boundaries') ? 4 : 9);
       const f: MapGeoJSONFeature | undefined = hits
         .filter((x) => rank(x.layer.id) < 9)
         .sort((a, b) => rank(a.layer.id) - rank(b.layer.id))[0];
@@ -496,12 +390,6 @@ export default function MapView(props: MapViewProps) {
         // Điểm sản phẩm: lấy đúng toạ độ điểm (không phải chỗ bấm trên nhãn giá)
         const at = f.geometry.type === 'Point' ? (f.geometry.coordinates as [number, number]) : (e.lngLat.toArray() as [number, number]);
         openProperty.current(String(f.properties.id), at);
-      } else if (PARCEL_LAYERS.has(id)) {
-        const p = f.properties ?? {};
-        // Lô đã có sản phẩm đang bán → mở sản phẩm; chưa có → thông tin lô theo quy hoạch
-        if (p.propertyId) { openProperty.current(String(p.propertyId), e.lngLat.toArray() as [number, number]); return; }
-        m.setFilter('parcel-selected', ['==', ['get', 'id'], String(p.id ?? '')]);
-        popup.setLngLat(e.lngLat).setHTML(parcelPopupHtml(p)).addTo(m);
       } else if (id === 'clusters') {
         const src = m.getSource('projects') as GeoJSONSource;
         src.getClusterExpansionZoom(f.properties.cluster_id as number).then((z) => {
@@ -517,7 +405,7 @@ export default function MapView(props: MapViewProps) {
     });
     m.on('mousemove', (e) => {
       if (propsRef.current.drawing) return;
-      const hit = m.queryRenderedFeatures(e.point).some((x) => x.layer.id === 'clusters' || x.layer.id === 'pano-point' || PROPERTY_LAYERS.has(x.layer.id) || PARCEL_LAYERS.has(x.layer.id) || PROJECT_LAYERS.has(x.layer.id) || x.layer.id.startsWith('lyr-'));
+      const hit = m.queryRenderedFeatures(e.point).some((x) => x.layer.id === 'clusters' || x.layer.id === 'pano-point' || PROPERTY_LAYERS.has(x.layer.id) || PROJECT_LAYERS.has(x.layer.id) || x.layer.id.startsWith('lyr-'));
       m.getCanvas().style.cursor = hit ? 'pointer' : '';
     });
 
@@ -525,7 +413,6 @@ export default function MapView(props: MapViewProps) {
       box.removeEventListener('click', onAttribClick, true);
       overlayCtrl.current.forEach((c) => c.abort());
       propCtrl.current?.abort();
-      parcelCtrl.current?.abort();
       propsRef.current.onMap?.(null);
       m.remove();
       mapRef.current = null;
@@ -551,7 +438,6 @@ export default function MapView(props: MapViewProps) {
       timer = setTimeout(async () => {
         loadOverlay.current();
         loadProperties.current();
-        loadParcels.current();
         if (!propsRef.current.showProjects) return;
         ctrl?.abort();
         ctrl = new AbortController();
