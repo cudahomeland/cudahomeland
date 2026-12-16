@@ -468,6 +468,27 @@ export interface PropertySummary {
   slug?: string;
 }
 
+/** "Khu đô thị Thanh Hà" → "khu-do-thi-thanh-ha" (bỏ dấu tiếng Việt, chữ thường, nối bằng "-"). */
+export function slugify(s: string): string {
+  return s.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[đĐ]/g, 'd').toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-').replace(/^-+/, '').slice(0, 80).replace(/-+$/, '');
+}
+
+/** Phần tên dự án trong link /du-an/<slug> */
+export const projectSlug = (p: { name: string; id: string }) => slugify(p.name) || p.id.slice(0, 8);
+
+/**
+ * Link trang dự án (thân thiện SEO): /du-an/khu-do-thi-thanh-ha, kèm ?property=… / ?pano=… để mở thẳng sản phẩm, ảnh 360.
+ * Thiếu tên → dùng id, trang sẽ chuyển 301 về link đầy đủ.
+ */
+export function projectHref(p: { id: string; name?: string | null }, q?: { property?: string; pano?: string }): string {
+  const qs = new URLSearchParams();
+  if (q?.property) qs.set('property', q.property);
+  if (q?.pano) qs.set('pano', q.pano);
+  const s = qs.toString();
+  return `/du-an/${p.name ? projectSlug({ name: p.name, id: p.id }) : p.id}${s ? `?${s}` : ''}`;
+}
+
 /** Link trang chi tiết sản phẩm (thân thiện SEO). Thiếu slug → dùng 8 ký tự đầu id, trang sẽ chuyển 301 về link đầy đủ. */
 export function propertyHref(p: { id: string; slug?: string | null }): string {
   return `/san-pham/${p.slug || p.id.slice(0, 8)}`;

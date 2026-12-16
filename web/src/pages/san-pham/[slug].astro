@@ -4,7 +4,7 @@ import SsrHeader from '@/partials/SsrHeader.astro';
 import Property from '@/islands/Property';
 import { apiGet, clip, fmtDate, fmtPrice } from '@/server/api';
 import {
-  DIRECTION_LABEL, LEGAL_STATUS_LABEL, PROPERTY_TYPE_LABEL, SALE_STATUS_LABEL, TRANSACTION_TYPE_LABEL, propertyHref, type PropertyDetail,
+  DIRECTION_LABEL, LEGAL_STATUS_LABEL, PROPERTY_TYPE_LABEL, SALE_STATUS_LABEL, TRANSACTION_TYPE_LABEL, projectHref, propertyHref, type PropertyDetail,
 } from '@/shared/types';
 
 // Link dạng /san-pham/<tên-không-dấu>-<8 ký tự đầu id>: sản phẩm tìm theo 8 ký tự cuối,
@@ -60,7 +60,7 @@ const jsonLd = p
         '@type': 'BreadcrumbList',
         itemListElement: [
           { '@type': 'ListItem', position: 1, name: 'Trang chủ', item: new URL('/', Astro.site).href },
-          { '@type': 'ListItem', position: 2, name: p.projectName, item: new URL(`/?project=${p.projectId}`, Astro.site).href },
+          { '@type': 'ListItem', position: 2, name: p.projectName, item: new URL(projectHref({ id: p.projectId, name: p.projectName }), Astro.site).href },
           { '@type': 'ListItem', position: 3, name, item: url },
         ],
       },
@@ -73,7 +73,7 @@ if (p) Astro.response.headers.set('Cache-Control', 'public, max-age=60, s-maxage
     <SsrHeader />
     {p ? (
       <article>
-        <p class="crumbs"><a href="/">Trang chủ</a> › <a href={`/?project=${p.projectId}`}>{p.projectName}</a></p>
+        <p class="crumbs"><a href="/">Trang chủ</a> › <a href={projectHref({ id: p.projectId, name: p.projectName })}>{p.projectName}</a></p>
         <h1>{name}</h1>
         {cover && <img src={cover} alt={name} width="960" height="540" style="max-width:100%;height:auto" />}
         <dl class="facts">

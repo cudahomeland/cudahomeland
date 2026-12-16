@@ -1,0 +1,102 @@
+---
+// Trang dự án: /du-an/<tên-không-dấu> (ví dụ /du-an/khu-do-thi-thanh-ha) – mở bản đồ với dự án đã chọn.
+// Nội dung SSR (tên, mô tả, sản phẩm, tin) cho Google; link bằng id hoặc sai chữ hoa → 301 về link chuẩn.
+import Base from '@/layouts/Base.astro';
+import SsrHeader from '@/partials/SsrHeader.astro';
+import Home from '@/islands/Home';
+import { apiGet, clip, fmtPrice, SITE_NAME } from '@/server/api';
+import { allProjects } from '@/server/feed';
+import {
+  PROPERTY_TYPE_LABEL, SALE_STATUS_LABEL, projectHref, projectSlug, propertyHref,
+  type NewsSummary, type Page, type PropertySummary, type PublicProject,
+} from '@/shared/types';
+
+const raw = Astro.params.slug ?? '';
+const key = raw.toLowerCase();
+const projects: PublicProject[] = await allProjects();
+const p =
+  projects.find((x) => projectSlug(x) === key) ??
+  projects.find((x) => x.id === key || (/^[0-9a-f]{8}$/.test(key) && x.id.startsWith(key))) ??
+  null;
+if (p && raw !== projectSlug(p)) {
+  const q = Astro.url.searchParams;
+  return Astro.redirect(projectHref(p, { property: q.get('property') ?? undefined, pano: q.get('pano') ?? undefined }), 301);
+}
+if (!p) Astro.response.status = 404;
+
+const [props, news] = p
+  ? await Promise.all([
+      apiGet<Page<PropertySummary>>(`/properties?projectId=${p.id}&limit=60`),
+      apiGet<Page<NewsSummary>>(`/news?projectId=${p.id}&limit=10`),
+    ])
+  : [null, null];
+const meta = p ? [p.projectType, p.province].filter(Boolean).join(' · ') : '';
+const desc = p
+  ? clip(
+      `${p.name}${meta ? ` (${meta})` : ''}: bản đồ quy hoạch, lô đất, giá bán và tiến độ dự án tại ${SITE_NAME}. ` +
+        `${props?.total ? `${props.total} sản phẩm đang chào bán. ` : ''}${p.description ?? ''}`,
+    )
+  : undefined;
+const url = p ? new URL(projectHref(p), Astro.site).href : '';
+const jsonLd = p
+  ? [
+      {
+        '@context': 'https://schema.org',
+        '@type': 'Place',
+        name: p.name,
+        description: clip(p.description, 300) || undefined,
+        url,
+        address: p.province ? { '@type': 'PostalAddress', addressRegion: p.province, addressCountry: 'VN' } : undefined,
+        geo: p.location ? { '@type': 'GeoCoordinates', longitude: p.location[0], latitude: p.location[1] } : undefined,
+      },
+      {
+        '@context': 'https://schema.org',
+        '@type': 'BreadcrumbList',
+        itemListElement: [
+          { '@type': 'ListItem', position: 1, name: 'Trang chủ', item: new URL('/', Astro.site).href },
+          { '@type': 'ListItem', position: 2, name: p.name, item: url },
+        ],
+      },
+    ]
+  : undefined;
+if (p) Astro.response.headers.set('Cache-Control', 'public, max-age=60, s-maxage=300');
+---
+<Base title={p ? p.name : 'Không tìm thấy dự án'} description={desc} noindex={!p} jsonLd={jsonLd}>
+  <div id="ssr" class="ssr">
+    <SsrHeader />
+    {p ? (
+      <article>
+        <p class="crumbs"><a href="/">Trang chủ</a> › {p.name}</p>
+        <h1>{p.name}</h1>
+        {meta && <p>{meta}</p>}
+        {p.description && <p style="white-space:pre-line">{p.description}</p>}
+        <p class="ssr-loading">Đang tải bản đồ tương tác…</p>
+        {props && props.items.length > 0 && (
+          <section>
+            <h2>Sản phẩm tại {p.name}</h2>
+            <ul class="cards">
+              {props.items.map((x) => (
+                <li>
+                  <h3><a href={propertyHref(x)}>{x.title || `${PROPERTY_TYPE_LABEL[x.propertyType]} ${x.code}`}</a></h3>
+                  <p>{PROPERTY_TYPE_LABEL[x.propertyType]} · {x.areaM2 ? `${x.areaM2} m²` : ''} · {fmtPrice(x.price)} · {SALE_STATUS_LABEL[x.saleStatus]}</p>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+        {news && news.items.length > 0 && (
+          <section>
+            <h2>Tin tức {p.name}</h2>
+            <ul>{news.items.map((n) => <li><a href={`/tin-tuc/${n.slug}`}>{n.title}</a></li>)}</ul>
+          </section>
+        )}
+      </article>
+    ) : (
+      <>
+        <h1>Không tìm thấy dự án</h1>
+        <p><a href="/">← Về bản đồ</a></p>
+      </>
+    )}
+  </div>
+  <Home client:only="react" url={Astro.url.pathname + Astro.url.search} params={p ? { projectId: p.id } : {}} />
+</Base>

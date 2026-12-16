@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { propertyHref, type PropertyDetail } from '@/shared/types';
+import { projectHref, propertyHref, type PropertyDetail } from '@/shared/types';
 import { formatPriceVnd } from '@/shared/map-core';
 import { DIRECTION_LABEL, fmtArea, fmtPrice, fmtRoadWidth, LOT_FEATURE_LABEL, LEGAL_STATUS_LABEL, PROPERTY_TYPE_LABEL, fmtViews, recordView, SaleBadge, TRANSACTION_TYPE_LABEL } from '@/lib/property';
 import { AgentBox, callOrCopy, DEFAULT_PHONE, phoneDigits, phoneShown } from './AgentContact';
@@ -55,7 +55,7 @@ export default function PropertyCard({ id, onClose, onPanorama }: Props) {
 
   async function share() {
     if (!p) return;
-    const url = `${window.location.origin}/?project=${p.projectId}&property=${p.id}`;
+    const url = `${window.location.origin}${projectHref({ id: p.projectId, name: p.projectName }, { property: p.id })}`;
     const title = `${p.code}${p.title ? ` – ${p.title}` : ''} · ${p.projectName}`;
     try {
       if (navigator.share) { await navigator.share({ title, url }); return; }

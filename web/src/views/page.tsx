@@ -5,7 +5,8 @@ import dynamic from 'next/dynamic';
 import type {
   BBox, MapLayerConfig, Model3D, Panorama, PanoramaProject, PlanningCategory, ProjectMapConfig, PropertySummary, PublicProject,
 } from '@/shared/types';
-import { propertyHref } from '@/shared/types';
+import { projectHref, propertyHref } from '@/shared/types';
+import { useParams } from 'next/navigation';
 import { imageTileUrl, sortForRender } from '@/shared/map-core';
 import { SocialLinksBar } from '@/components/Social';
 import MapView, { LayerLoadStatus, LayerUiState } from '@/components/MapView';
@@ -131,24 +132,29 @@ export default function HomePage() {
     setPicked(p);
     if (p?.propertyId && (p.kind === 'property' || p.kind === 'building')) onOpenProperty(p.propertyId);
   }, [onOpenProperty]);
-  // Liên kết chia sẻ được: ?project=…&property=… (bỏ lần chạy đầu: để đọc liên kết khi mở trang trước)
+  // Thanh địa chỉ theo dự án đang mở: /du-an/khu-do-thi-thanh-ha[?property=…] – chia sẻ được, thân thiện SEO;
+  // bỏ chọn dự án → "/". Bỏ lần chạy đầu (để đọc liên kết khi mở trang trước); chờ tải xong dự án để biết tên.
+  const routeParams = useParams<{ projectId?: string }>();
   const urlInit = useRef(false);
+  const homeTitle = useRef<string | null>(null);
   useEffect(() => {
     if (!urlInit.current) { urlInit.current = true; return; }
-    const u = new URL(window.location.href);
-    if (card && selectedId) { u.searchParams.set('project', selectedId); u.searchParams.set('property', card); }
-    else u.searchParams.delete('property');
-    if (!card && selectedId) u.searchParams.set('project', selectedId);
-    if (!selectedId) u.searchParams.delete('project');
-    window.history.replaceState(null, '', u.pathname + (u.search ? u.search : ''));
-  }, [card, selectedId]);
+    if (selectedId && config?.project.id !== selectedId) return;
+    const target = selectedId && config ? projectHref(config.project, { property: card ?? undefined }) : '/';
+    if (target !== window.location.pathname + window.location.search) window.history.replaceState(null, '', target);
+    if (selectedId && config) document.title = `${config.project.name} · CUDA Home Land`;
+    else document.title = homeTitle.current ?? 'CUDA Home Land – Bản đồ GIS bất động sản';
+  }, [card, selectedId, config]);
 
   const fly = (bbox: BBox) => setFitTo({ bbox, key: Date.now() });
 
   useEffect(() => {
     const u = new URLSearchParams(window.location.search);
-    const pid = u.get('project');
+    // /du-an/<tên> (trang Astro truyền id dự án) hoặc link cũ /?project=<id>
+    const pid = routeParams.projectId || u.get('project');
+    if (!pid) homeTitle.current = document.title;
     if (pid) { pendingProperty.current = u.get('property'); pendingPano.current = u.get('pano'); setSelectedId(pid); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => { if (!selectedId) setPropertyQuery(''); setSelectedProperty(null); setCard(null); }, [selectedId]);

@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
-import type { NewsDetail, NewsSummary, Page } from '@/shared/types';
+import { projectHref, type NewsDetail, type NewsSummary, type Page } from '@/shared/types';
 import { NewsCard, NewsMini, NewsTop, recordNewsView } from '@/components/News';
 import { SiteFooter } from '@/components/SiteFooter';
 import { SocialLinksBar, useSocialLinks } from '@/components/Social';
@@ -141,7 +141,7 @@ export default function NewsArticlePage() {
             <section key={p.id} className="art-card art-project">
               <small>Dự án trong bài</small>
               <h3>{p.name}</h3>
-              <a className="btn primary" href={`/?project=${p.id}`}>📍 Xem trên bản đồ</a>
+              <a className="btn primary" href={projectHref(p)}>📍 Xem trên bản đồ</a>
               <Link className="btn" href={`/tin-tuc?du-an=${p.id}`}>Tin tức dự án</Link>
               <Link className="btn ghost" href={`/tai-lieu?du-an=${p.id}`}>📁 Tài liệu dự án</Link>
             </section>

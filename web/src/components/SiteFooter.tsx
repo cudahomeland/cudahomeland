@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { SocialLinksBar, useSiteSettings } from './Social';
 import { phoneDigits, phoneShown } from './AgentContact';
+import { projectHref } from '@/shared/types';
 
 const API = process.env.NEXT_PUBLIC_API_URL || '/api/v1';
 
@@ -40,7 +41,7 @@ export function SiteFooter() {
         {projects.length > 0 && (
           <nav className="sf-col" aria-label="Dự án">
             <h3>Dự án</h3>
-            {projects.map((p) => <a key={p.id} href={`/?project=${p.id}`}>{p.name}</a>)}
+            {projects.map((p) => <a key={p.id} href={projectHref(p)}>{p.name}</a>)}
           </nav>
         )}
 

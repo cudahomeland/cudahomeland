@@ -4,14 +4,22 @@ import SsrHeader from '@/partials/SsrHeader.astro';
 import Home from '@/islands/Home';
 import { apiGet, clip, fmtPrice, SITE_DESCRIPTION, SITE_NAME } from '@/server/api';
 import type { NewsSummary, Page, PropertySummary, PublicProject } from '@/shared/types';
-import { PROPERTY_TYPE_LABEL, SALE_STATUS_LABEL, propertyHref } from '@/shared/types';
+import { PROPERTY_TYPE_LABEL, SALE_STATUS_LABEL, projectHref, propertyHref } from '@/shared/types';
 
-// Trang chủ có tham số chọn dự án/sản phẩm (?project=…&property=…) → canonical luôn là "/"
+// Mỗi dự án có trang riêng /du-an/<tên-không-dấu>. Link cũ /?project=<id>&property=… → chuyển 301 sang link mới.
+const oldProject = Astro.url.searchParams.get('project');
 const [projects, news, props] = await Promise.all([
   apiGet<PublicProject[]>('/projects?limit=200'),
   apiGet<Page<NewsSummary>>('/news?limit=6'),
   apiGet<Page<PropertySummary>>('/properties?limit=24'),
 ]);
+if (oldProject) {
+  const p = projects?.find((x) => x.id === oldProject.toLowerCase());
+  if (p) {
+    const q = Astro.url.searchParams;
+    return Astro.redirect(projectHref(p, { property: q.get('property') ?? undefined, pano: q.get('pano') ?? undefined }), 301);
+  }
+}
 const list = (projects ?? []).filter((p) => p.code);
 const jsonLd = [
   {
@@ -27,7 +35,7 @@ const jsonLd = [
         description: clip(p.description, 200) || undefined,
         address: p.province ? { '@type': 'PostalAddress', addressRegion: p.province, addressCountry: 'VN' } : undefined,
         geo: p.location ? { '@type': 'GeoCoordinates', longitude: p.location[0], latitude: p.location[1] } : undefined,
-        url: new URL(`/?project=${p.id}`, Astro.site).href,
+        url: new URL(projectHref(p), Astro.site).href,
       },
     })),
   },
@@ -46,7 +54,7 @@ Astro.response.headers.set('Cache-Control', 'public, max-age=60, s-maxage=300');
         <ul class="cards">
           {list.map((p) => (
             <li>
-              <h3><a href={`/?project=${p.id}`}>{p.name}</a></h3>
+              <h3><a href={projectHref(p)}>{p.name}</a></h3>
               <p>{[p.projectType, p.province].filter(Boolean).join(' · ')}</p>
               {p.description && <p>{clip(p.description, 220)}</p>}
             </li>

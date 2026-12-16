@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import maplibregl from 'maplibre-gl';
-import type { PropertyDetail } from '@/shared/types';
+import { projectHref, type PropertyDetail } from '@/shared/types';
 import { baseStyle } from '@/lib/imagery';
 import {
   DIRECTION_LABEL, fmtArea, fmtPrice, fmtRoadWidth, geometryBBox, LOT_FEATURE_LABEL, LEGAL_STATUS_LABEL, PROPERTY_TYPE_LABEL, recordView, SALE_STATUS_COLOR, SaleBadge, TRANSACTION_TYPE_LABEL,
@@ -55,7 +55,7 @@ export default function PublicPropertyPage() {
     <div className="pd-shell">
       <header className="pd-top">
         <Link href="/" className="logo" title="Về trang chủ"><img src="/logo.png" alt="CUDA Home Land" width={161} height={40} /></Link>
-        <Link href={`/?project=${p.projectId}&property=${p.id}`}>← Xem trên bản đồ</Link>
+        <Link href={projectHref({ id: p.projectId, name: p.projectName }, { property: p.id })}>← Xem trên bản đồ</Link>
       </header>
       <main className="pd-main">
         <div className="pd-head">
@@ -106,7 +106,7 @@ export default function PublicPropertyPage() {
                 <h2>Ảnh 360</h2>
                 <div className="pd-panos">
                   {p.panoramas.map((x) => (
-                    <Link key={x.id} href={`/?project=${p.projectId}&pano=${x.id}`}>
+                    <Link key={x.id} href={projectHref({ id: p.projectId, name: p.projectName }, { pano: x.id })}>
                       <img src={x.thumbUrl} alt="" loading="lazy" />
                       <span>{x.title}</span>
                     </Link>
