@@ -279,6 +279,10 @@ tr.drop-target td { box-shadow: inset 0 2px 0 #23883f; }
 .prop-pop .price { font-size: 16px; font-weight: 700; color: #b91c1c; }
 .prop-pop .badge { align-self: flex-start; }
 .prop-pop .more { color: var(--accent); font-weight: 600; text-decoration: none; margin-top: 4px; }
+.parcel-pop { min-width: 200px; display: flex; flex-direction: column; gap: 4px; }
+.parcel-pop table { margin-top: 2px; }
+.parcel-pop .muted { font-size: 12px; }
+.parcel-pop .more { color: var(--accent); font-weight: 600; text-decoration: none; margin-top: 2px; }
 .prop-filters-side { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 8px; }
 .prop-filters-side select, .prop-filters-side input { font-size: 13px; padding: 6px 8px; min-width: 0; }
 .prop-filters-side .full { grid-column: 1 / -1; }
@@ -670,6 +674,8 @@ a.news-tag:hover { background: #d5eedb; }
 .doc-row:hover { box-shadow: 0 4px 14px rgba(15, 23, 42, .07); }
 .doc-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 .doc-info h3 { margin: 0; font-size: 16px; line-height: 1.35; overflow-wrap: anywhere; }
+.doc-info h3 a.doc-title { color: inherit; text-decoration: none; }
+.doc-info h3 a.doc-title:hover { color: var(--primary, #16a34a); text-decoration: underline; }
 .doc-info p { margin: 0; font-size: 14px; color: #334155; line-height: 1.5; white-space: pre-line; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .doc-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 2px; }
 .doc-cat { font-size: 12px; font-weight: 600; color: #475569; background: #f1f5f9; padding: 2px 8px; border-radius: 999px; }

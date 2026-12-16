@@ -1,0 +1,84 @@
+---
+// Trang xem tài liệu: /tai-lieu/<tên-không-dấu>-<8 ký tự đầu id>, ví dụ
+// /tai-lieu/thong-bao-dat-dau-gia-thanh-luong-binh-minh-ha-noi-2fa55d32
+// Tìm theo 8 ký tự cuối; phần tên sai/cũ (đổi tiêu đề), chữ hoa → 301 về link đúng.
+import Base from '@/layouts/Base.astro';
+import SsrHeader from '@/partials/SsrHeader.astro';
+import DocumentPage from '@/islands/DocumentPage';
+import { FileBadge, fmtSize } from '@/components/Documents';
+import { apiGet, clip, fmtDate } from '@/server/api';
+import { DOCUMENT_CATEGORIES, documentHref, projectHref, type DocumentSummary } from '@/shared/types';
+
+const raw = Astro.params.slug ?? '';
+const short = /(?:^|-)([0-9a-f]{8})$/.exec(raw.toLowerCase())?.[1];
+const d = short ? await apiGet<DocumentSummary>(`/documents/${short}`) : null;
+if (d && d.slug && raw !== d.slug) return Astro.redirect(documentHref(d), 301);
+if (!d) Astro.response.status = 404;
+
+const many = (d?.files.length ?? 0) > 1;
+const total = d?.files.reduce((n, f) => n + f.size, 0) ?? 0;
+const cover = d?.files.find((f) => /^(jpe?g|png|webp)$/.test(f.ext));
+const desc = d
+  ? clip(
+      `${DOCUMENT_CATEGORIES[d.category]}${d.projects.length ? ` – ${d.projects.map((p) => p.name).join(', ')}` : ''}. ` +
+        `${many ? `${d.files.length} file, ` : `File ${(d.fileExt ?? '').toUpperCase()}, `}${fmtSize(many ? total : d.fileSize)}. ` +
+        (d.description ?? 'Xem trực tuyến và tải miễn phí tại CUDA Home Land.'),
+    )
+  : undefined;
+const url = d ? new URL(documentHref(d), Astro.site).href : '';
+const jsonLd = d
+  ? [
+      {
+        '@context': 'https://schema.org',
+        '@type': 'DigitalDocument',
+        name: d.title,
+        description: desc,
+        url,
+        inLanguage: 'vi-VN',
+        encodingFormat: d.fileExt ?? undefined,
+        datePublished: d.publishedAt ?? undefined,
+        dateModified: d.updatedAt,
+        about: d.projects.map((p) => ({ '@type': 'Place', name: p.name, url: new URL(projectHref(p), Astro.site).href })),
+      },
+      {
+        '@context': 'https://schema.org',
+        '@type': 'BreadcrumbList',
+        itemListElement: [
+          { '@type': 'ListItem', position: 1, name: 'Trang chủ', item: new URL('/', Astro.site).href },
+          { '@type': 'ListItem', position: 2, name: 'Kho tài liệu', item: new URL('/tai-lieu', Astro.site).href },
+          { '@type': 'ListItem', position: 3, name: d.title, item: url },
+        ],
+      },
+    ]
+  : undefined;
+if (d) Astro.response.headers.set('Cache-Control', 'public, max-age=60, s-maxage=300');
+---
+<Base title={d ? d.title : 'Không tìm thấy tài liệu'} description={desc} image={cover ? `${cover.url}&inline=1` : null} noindex={!d} jsonLd={jsonLd}>
+  <div id="ssr" class="ssr">
+    <SsrHeader />
+    {d ? (
+      <article>
+        <p class="crumbs"><a href="/">Trang chủ</a> › <a href="/tai-lieu">Kho tài liệu</a></p>
+        <h1>{d.title}</h1>
+        <p>
+          {DOCUMENT_CATEGORIES[d.category]}
+          {d.projects.map((p) => <> · <a href={projectHref(p)}>{p.name}</a></>)}
+          {d.publishedAt && <> · {fmtDate(d.publishedAt)}</>}
+        </p>
+        {d.description && <p style="white-space:pre-line">{d.description}</p>}
+        <ul>
+          {d.files.map((f) => (
+            <li><FileBadge ext={f.ext} /> <a href={f.url} download={f.name}>{f.name}</a> ({fmtSize(f.size)})</li>
+          ))}
+        </ul>
+        {d.bundleUrl && <p><a href={d.bundleUrl} download>Tải cả bộ {d.files.length} file (.zip)</a></p>}
+      </article>
+    ) : (
+      <>
+        <h1>Không tìm thấy tài liệu</h1>
+        <p><a href="/tai-lieu">← Về Kho tài liệu</a></p>
+      </>
+    )}
+  </div>
+  {d && <DocumentPage client:only="react" url={Astro.url.pathname} doc={d} />}
+</Base>

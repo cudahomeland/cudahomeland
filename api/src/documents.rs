@@ -5,7 +5,7 @@ use worker::Response;
 use crate::core::*;
 use crate::p;
 use crate::storage::{self, Magic, Serve, ZipEntry};
-use crate::util::like_pattern;
+use crate::util::{like_pattern, slugify};
 
 const MAX_DOCUMENT_MB: f64 = 50.0;
 /// File lớn gửi theo từng phần (R2 multipart, phần 8 MB) – giới hạn mỗi file
@@ -109,6 +109,8 @@ fn to_summary(r: &Value) -> Value {
         "files": files.iter().map(|f| json!({ "id": f.id, "name": f.name, "ext": f.ext, "size": f.size, "url": f.url })).collect::<Vec<_>>(),
         "bundleUrl": (files.len() >= 2).then(|| format!("/api/v1/documents/{id}/bundle?v={}-{}", r.i("file_version"), extra.join(""))),
         "publishedAt": r.os("published_at"), "downloadCount": r.i("download_count"), "updatedAt": r.s("updated_at"),
+        // Link trang tài liệu /tai-lieu/<tên-không-dấu>-<8 ký tự đầu id> (tìm theo 8 ký tự cuối, đổi tên không hỏng link)
+        "slug": format!("{}-{}", slugify(&r.s("title")), id.get(..8).unwrap_or(&id)),
     })
 }
 
@@ -163,6 +165,25 @@ pub async fn list(c: &mut Ctx) -> ApiResult<Response> {
     params.extend(p![limit, offset]);
     let rows = query(&c.db, &format!("SELECT {} FROM {FROM} WHERE {w} ORDER BY {ORDER} LIMIT ? OFFSET ?", columns(true)), &params).await?;
     json_ok(&page(rows.iter().map(to_summary).collect(), total, limit, offset))
+}
+
+/// Một tài liệu công khai (GET /documents/:id) – id đầy đủ hoặc 8 ký tự đầu (dùng cho trang /tai-lieu/<slug>).
+pub async fn detail(c: &mut Ctx, id: &str) -> ApiResult<Response> {
+    let id = id.to_lowercase();
+    let short = id.len() == 8 && id.bytes().all(|b| b.is_ascii_hexdigit());
+    let cond = if is_uuid(&id) {
+        "d.id = ?1"
+    } else if short {
+        // mọi id bắt đầu bằng "xxxxxxxx-" nằm giữa "xxxxxxxx" và "xxxxxxxx." ('.' > '-')
+        "d.id > ?1 AND d.id < ?1 || '.'"
+    } else {
+        return not_found("Không tìm thấy tài liệu");
+    };
+    let sql = format!("SELECT {} FROM {FROM} WHERE {cond} AND {} ORDER BY d.published_at LIMIT 1", columns(true), public_doc());
+    match first(&c.db, &sql, &p![id]).await? {
+        Some(r) => json_ok(&to_summary(&r)),
+        None => not_found("Không tìm thấy tài liệu"),
+    }
 }
 
 pub async fn groups(c: &mut Ctx) -> ApiResult<Response> {

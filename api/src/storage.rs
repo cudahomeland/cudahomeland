@@ -180,6 +180,12 @@ pub async fn serve(c: &Ctx, s: Serve<'_>, not_found_msg: &str) -> ApiResult<Resp
     if let Some(name) = s.download_name {
         h.set("Content-Disposition", &content_disposition(name, s.inline))?;
     }
+    if s.inline {
+        // Xem ngay trong bộ xem của website (trang /tai-lieu/<slug> nhúng PDF bằng <iframe> cùng tên miền):
+        // cho phép nhúng từ chính website, vẫn chặn trang ngoài.
+        h.set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'self'; base-uri 'none'")?;
+        h.set("X-Frame-Options", "SAMEORIGIN")?;
+    }
     if let Some(r) = range {
         let (start, end) = match r {
             Range::OffsetWithLength { offset, length } => (offset, (offset + length).min(size).saturating_sub(1)),

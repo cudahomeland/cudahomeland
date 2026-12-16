@@ -44,7 +44,9 @@ async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
     let h = resp.headers_mut();
     let _ = h.set("X-Request-Id", &request_id);
     let _ = h.set("X-Content-Type-Options", "nosniff");
-    let _ = h.set("X-Frame-Options", "DENY");
+    if !h.has("X-Frame-Options").unwrap_or(false) {
+        let _ = h.set("X-Frame-Options", "DENY");
+    }
     let _ = h.set("Referrer-Policy", "strict-origin-when-cross-origin");
     let _ = h.set("Cross-Origin-Opener-Policy", "same-origin");
     if !h.has("Content-Security-Policy").unwrap_or(false) {
@@ -130,6 +132,7 @@ async fn route(c: &mut Ctx, m: &str, s: &[&str]) -> ApiResult<Response> {
         ("GET", ["news-images", id]) => news::image(c, id).await,
         ("GET", ["documents"]) => documents::list(c).await,
         ("GET", ["document-groups"]) => documents::groups(c).await,
+        ("GET", ["documents", id]) => documents::detail(c, id).await,
         ("GET", ["documents", id, "file"]) => documents::file(c, id, "main").await,
         ("GET", ["documents", id, "files", fid]) => documents::file(c, id, fid).await,
         ("GET", ["documents", id, "bundle"]) => documents::bundle(c, id).await,
@@ -139,6 +142,7 @@ async fn route(c: &mut Ctx, m: &str, s: &[&str]) -> ApiResult<Response> {
         ("GET", ["properties"]) => properties::search(c).await,
         ("GET", ["properties", "map"]) => properties::map_points(c).await,
         ("GET", ["properties", "shapes"]) => properties::shapes(c).await,
+        ("GET", ["parcels"]) => parcels::public_geojson(c).await,
         ("GET", ["properties", id]) => properties::detail(c, id).await,
         ("POST", ["properties", id, "view"]) => properties::record_view(c, id).await,
         ("GET", ["media", id, kind]) => media::serve(c, id, kind).await,

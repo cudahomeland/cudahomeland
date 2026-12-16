@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
-import { DOCUMENT_CATEGORIES, type DocumentFile, type DocumentSummary } from '@/shared/types';
+import { DOCUMENT_CATEGORIES, documentHref, type DocumentFile, type DocumentSummary } from '@/shared/types';
 import { fmtNewsDate } from '@/lib/markdown';
 
 const API = process.env.NEXT_PUBLIC_API_URL || '/api/v1';
@@ -30,7 +30,8 @@ const IMAGE = /^(jpe?g|png|webp)$/;
 
 /** Một tài liệu trong danh sách công khai: biểu tượng, tên, mô tả, nút Xem / Tải về. Tài liệu nhiều file: Xem mở bộ xem, Tải về nhận cả bộ .zip */
 export function DocumentRow({ d }: { d: DocumentSummary }) {
-  const [open, setOpen] = useState(false);
+  /** Trang xem tài liệu /tai-lieu/<tên-không-dấu>-<mã> (link chia sẻ được, Google đọc được) */
+  const href = documentHref(d);
   const many = d.files.length > 1;
   const viewable = many ? d.files.some((f) => VIEWABLE.has(f.ext)) : !!d.fileExt && VIEWABLE.has(d.fileExt);
   const total = d.files.reduce((n, f) => n + f.size, 0);
@@ -38,13 +39,13 @@ export function DocumentRow({ d }: { d: DocumentSummary }) {
   return (
     <div className="doc-row">
       {cover ? (
-        <button type="button" className="doc-cover" onClick={() => setOpen(true)} title="Xem bộ tài liệu">
+        <a className="doc-cover" href={href} title="Xem bộ tài liệu">
           <img src={`${cover.url}&inline=1`} alt="" loading="lazy" />
           <span>{d.files.length} file</span>
-        </button>
+        </a>
       ) : <FileBadge ext={d.fileExt} />}
       <div className="doc-info">
-        <h3>{d.title}</h3>
+        <h3>{d.fileUrl ? <a className="doc-title" href={href}>{d.title}</a> : d.title}</h3>
         {d.description && <p>{d.description}</p>}
         <div className="doc-meta">
           {d.projects.length ? d.projects.map((p) => (
@@ -58,21 +59,18 @@ export function DocumentRow({ d }: { d: DocumentSummary }) {
       </div>
       {d.fileUrl && (
         <div className="doc-actions">
-          {viewable && (many
-            ? <button type="button" className="btn small" onClick={() => setOpen(true)}>Xem</button>
-            : <a className="btn small" href={`${d.fileUrl}&inline=1`} target="_blank" rel="noreferrer">Xem</a>)}
+          {viewable && <a className="btn small" href={href}>Xem</a>}
           {many && d.bundleUrl
             ? <a className="btn small primary" href={d.bundleUrl} download title={`Tải cả ${d.files.length} file trong một file .zip`}>Tải về (.zip)</a>
             : <a className="btn small primary" href={d.fileUrl} download={d.fileName ?? undefined}>Tải về</a>}
         </div>
       )}
-      {open && <DocumentViewer d={d} onClose={() => setOpen(false)} />}
     </div>
   );
 }
 
-/** Bộ xem tài liệu nhiều file: ảnh / PDF xem ngay, lật qua lại bằng nút hoặc phím ← →, Esc để đóng. */
-function DocumentViewer({ d, onClose }: { d: DocumentSummary; onClose: () => void }) {
+/** Bộ xem tài liệu (trang /tai-lieu/<slug>): ảnh / PDF xem ngay, nhiều file lật qua lại bằng nút hoặc phím ← →, Esc để đóng. */
+export function DocumentViewer({ d, onClose }: { d: DocumentSummary; onClose: () => void }) {
   const [i, setI] = useState(() => Math.max(0, d.files.findIndex((f) => VIEWABLE.has(f.ext))));
   const n = d.files.length;
   const go = useCallback((k: number) => setI((x) => (x + k + n) % n), [n]);

@@ -882,6 +882,13 @@ export interface DocumentSummary {
   publishedAt: string | null;
   downloadCount: number;
   updatedAt: string;
+  /** "<tên-không-dấu>-<8 ký tự đầu id>" – trang xem tài liệu /tai-lieu/<slug> */
+  slug?: string;
+}
+
+/** Link trang xem tài liệu (thân thiện SEO). Thiếu slug → 8 ký tự đầu id, trang sẽ chuyển 301 về link đầy đủ. */
+export function documentHref(d: { id: string; slug?: string | null }): string {
+  return `/tai-lieu/${d.slug || d.id.slice(0, 8)}`;
 }
 
 /** Một file trong tài liệu. id = 'main' cho file đầu tiên. */

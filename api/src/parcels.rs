@@ -235,6 +235,70 @@ pub async fn geojson(c: &mut Ctx, project_id: &str) -> ApiResult<Response> {
     json_ok(&json!({ "type": "FeatureCollection", "truncated": rows.len() > LIMIT, "features": features }))
 }
 
+/// Hiện lô trên bản đồ công khai từ mức zoom này (khớp PARCEL_MIN_ZOOM của web)
+const PUBLIC_PARCEL_MIN_ZOOM: f64 = 15.0;
+const PUBLIC_PARCEL_LIMIT: usize = 8000;
+/// Khoá thuộc tính số tầng của lô (nhập từ CAD/GeoJSON)
+const FLOOR_KEYS: [&str; 5] = ["tang_cao", "so_tang", "floors", "tang", "bh"];
+
+/// Lô đất của các dự án công khai trong khung nhìn (bản đồ quy hoạch chia lô).
+/// Lô đã gắn sản phẩm đang công bố kèm id + trạng thái bán của sản phẩm đó.
+/// Hình lô ghép thẳng từ chuỗi GeoJSON đã lưu (không phân tích lại) để giữ CPU thấp khi trả vài nghìn lô.
+pub async fn public_geojson(c: &mut Ctx) -> ApiResult<Response> {
+    let b = geom::require_bbox(c.q("bbox"))?;
+    let zoom: f64 = c.q("zoom").and_then(|z| z.parse().ok()).unwrap_or(f64::NAN);
+    if !(zoom >= PUBLIC_PARCEL_MIN_ZOOM) {
+        return with_headers(Response::from_json(&json!({ "type": "FeatureCollection", "features": [], "truncated": false }))?, &[("Cache-Control", "public, max-age=60")]);
+    }
+    let rows = query(
+        &c.db,
+        "SELECT pc.id, pc.project_id, pc.parcel_code, pc.block, pc.area_m2, pc.land_use, pc.attributes, pc.geometry,
+                (SELECT json_object('id', pr.id, 'saleStatus', pr.sale_status) FROM properties pr
+                  WHERE pr.parcel_id = pc.id AND pr.status = 'published' AND pr.visibility = 'public'
+                  ORDER BY pr.updated_at DESC LIMIT 1) AS prop
+           FROM parcels pc JOIN projects p ON p.id = pc.project_id
+          WHERE pc.archived_at IS NULL AND p.status = 'published' AND p.visibility = 'public'
+            AND pc.max_x >= ? AND pc.min_x <= ? AND pc.max_y >= ? AND pc.min_y <= ?
+          LIMIT ?",
+        &p![b[0], b[2], b[1], b[3], PUBLIC_PARCEL_LIMIT + 1],
+    )
+    .await?;
+    let mut out = String::with_capacity(rows.len() * 600 + 64);
+    out.push_str("{\"type\":\"FeatureCollection\",\"truncated\":");
+    out.push_str(if rows.len() > PUBLIC_PARCEL_LIMIT { "true" } else { "false" });
+    out.push_str(",\"features\":[");
+    for (i, r) in rows.iter().take(PUBLIC_PARCEL_LIMIT).enumerate() {
+        let geometry = r.s("geometry");
+        if !geometry.starts_with('{') {
+            continue;
+        }
+        let attrs = r.j("attributes", json!({}));
+        let floors = attrs
+            .as_object()
+            .and_then(|m| FLOOR_KEYS.iter().find_map(|k| m.iter().find(|(key, _)| normalize_key(key) == *k).map(|(_, v)| v)))
+            .and_then(|v| match v { Value::Number(n) => n.as_f64(), Value::String(s) => parse_loose_number(s), _ => None })
+            .filter(|f| *f > 0.0 && *f < 200.0);
+        let prop = r.j("prop", Value::Null);
+        let props = json!({
+            "id": r.s("id"), "projectId": r.s("project_id"), "parcelCode": r.s("parcel_code"), "block": r.os("block"),
+            "areaM2": onum(r.of("area_m2")), "landUse": r.os("land_use"), "floors": onum(floors),
+            "propertyId": prop.get("id").cloned().unwrap_or(Value::Null), "saleStatus": prop.get("saleStatus").cloned().unwrap_or(Value::Null),
+        });
+        if i > 0 {
+            out.push(',');
+        }
+        out.push_str("{\"type\":\"Feature\",\"geometry\":");
+        out.push_str(&geometry);
+        out.push_str(",\"properties\":");
+        out.push_str(&props.to_string());
+        out.push('}');
+    }
+    out.push_str("]}");
+    let mut resp = Response::ok(out)?;
+    resp.headers_mut().set("Content-Type", "application/json; charset=utf-8")?;
+    with_headers(resp, &[("Cache-Control", "public, max-age=60")])
+}
+
 /// Lưu trữ lô (chỉ khi không còn sản phẩm nào gắn với lô).
 pub async fn archive(c: &mut Ctx, id: &str) -> ApiResult<Response> {
     let u = c.require("layer.manage")?;

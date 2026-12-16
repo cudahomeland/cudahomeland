@@ -3,7 +3,7 @@ import Base from '@/layouts/Base.astro';
 import SsrHeader from '@/partials/SsrHeader.astro';
 import Documents from '@/islands/Documents';
 import { apiGet, clip, fmtDate } from '@/server/api';
-import { DOCUMENT_CATEGORIES, type DocumentSummary, type Page } from '@/shared/types';
+import { DOCUMENT_CATEGORIES, documentHref, type DocumentSummary, type Page } from '@/shared/types';
 
 const data = await apiGet<Page<DocumentSummary>>('/documents?limit=50');
 const items = data?.items ?? [];
@@ -17,7 +17,7 @@ const jsonLd = {
     name: d.title,
     description: clip(d.description, 200) || undefined,
     encodingFormat: d.fileExt ?? undefined,
-    url: d.fileUrl ? new URL(d.fileUrl, Astro.site).href : undefined,
+    url: new URL(documentHref(d), Astro.site).href,
     dateModified: d.updatedAt,
   })),
 };
@@ -30,7 +30,7 @@ Astro.response.headers.set('Cache-Control', 'public, max-age=60, s-maxage=300');
     <ul class="cards">
       {items.map((d) => (
         <li>
-          <h2>{d.fileUrl ? <a href={d.fileUrl}>{d.title}</a> : d.title}</h2>
+          <h2>{d.fileUrl ? <a href={documentHref(d)}>{d.title}</a> : d.title}</h2>
           <p>{DOCUMENT_CATEGORIES[d.category]}{d.projects.length > 0 && ` · ${d.projects.map((p) => p.name).join(', ')}`} · {fmtDate(d.publishedAt)}</p>
           {d.description && <p>{clip(d.description, 220)}</p>}
         </li>
