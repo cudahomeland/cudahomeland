@@ -343,7 +343,12 @@ pub async fn import_csv(c: &mut Ctx, project_id: &str) -> ApiResult<Response> {
                     plan.push((i, Action::Unchanged));
                     continue;
                 }
-                match props::deny_reason(&u, Some(&ex.s("status")), &changed) {
+                // nhập hàng loạt: người không có quyền công bố không sửa nội dung tin đang công bố (sửa từng tin thì tin về Chờ duyệt)
+                let deny = props::deny_reason(&u, Some(&ex.s("status")), &changed).or_else(|| {
+                    (props::needs_review(&u, &ex.s("status")) && changed.iter().any(|c| c != "sale_status"))
+                        .then(|| "Sản phẩm đang công bố – hãy sửa trực tiếp trên trang sản phẩm (sửa xong sẽ chờ duyệt lại)".to_string())
+                });
+                match deny {
                     Some(d) => errors.push(issue(row.line, Some("Mã sản phẩm"), format!("{}: {d}", ex.s("code")))),
                     None => plan.push((i, Action::Update(ex.clone(), changed))),
                 }

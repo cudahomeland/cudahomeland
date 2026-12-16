@@ -116,9 +116,14 @@ pub async fn upload(c: &mut Ctx, property_id: &str) -> ApiResult<Response> {
     let size = data.len();
     storage::put(&c.bucket, &key, data, mime).await?;
     let has_cover = first(&c.db, "SELECT 1 AS x FROM property_media WHERE property_id = ? AND kind = 'image' AND archived_at IS NULL LIMIT 1", &p![property_id]).await?.is_some();
+    let resubmit = if crate::properties::needs_review(&u, &prop.s("status")) {
+        crate::properties::resubmit_stmts(c, &u, property_id, &project_id, "ảnh/tài liệu")
+    } else {
+        vec![]
+    };
     batch(
         &c.db,
-        vec![
+        [vec![
             (
                 "INSERT INTO property_media (id, property_id, project_id, kind, original_name, storage_key, mime_type, size_bytes, checksum,
                    width, height, caption, visibility, is_cover, sort_order, scan_status, uploaded_by, created_at)
@@ -135,7 +140,7 @@ pub async fn upload(c: &mut Ctx, property_id: &str) -> ApiResult<Response> {
                 json!({ "propertyId": property_id, "code": prop.s("code"), "mediaId": id, "name": name, "kind": kind, "size": size,
                         "sha256": checksum, "visibility": visibility, "scan": "skipped" }),
             ),
-        ],
+        ], resubmit].concat(),
     )
     .await?;
     let m = first(&c.db, &format!("SELECT {MEDIA_COLUMNS} FROM property_media m WHERE m.id = ?"), &p![&id]).await?.unwrap_or_default();
@@ -184,6 +189,9 @@ pub async fn update(c: &mut Ctx, id: &str) -> ApiResult<Response> {
         }
     }
     stmts.push(c.audit_stmt(Some(&u.id), "media.update", "project", Some(&m.s("project_id")), detail));
+    if crate::properties::needs_review(&u, &m.s("property_status")) {
+        stmts.extend(crate::properties::resubmit_stmts(c, &u, &m.s("property_id"), &m.s("project_id"), "ảnh/tài liệu"));
+    }
     batch(&c.db, stmts).await?;
     let r = first(&c.db, &format!("SELECT {MEDIA_COLUMNS} FROM property_media m WHERE m.id = ?"), &p![id]).await?.unwrap_or_default();
     json_ok(&to_media(&r))
@@ -205,6 +213,9 @@ pub async fn remove(c: &mut Ctx, id: &str) -> ApiResult<Response> {
     }
     stmts.push(c.audit_stmt(Some(&u.id), "media.delete", "project", Some(&m.s("project_id")),
         json!({ "propertyId": m.s("property_id"), "mediaId": id, "name": m.s("original_name") })));
+    if crate::properties::needs_review(&u, &m.s("property_status")) {
+        stmts.extend(crate::properties::resubmit_stmts(c, &u, &m.s("property_id"), &m.s("project_id"), "ảnh/tài liệu"));
+    }
     batch(&c.db, stmts).await?;
     json_ok(&json!({ "ok": true }))
 }

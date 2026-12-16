@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AdminProject, AdminPropertyDetail, GeoJsonGeometry, PropertyMedia } from '@/shared/types';
 import { api, formatBytes, STATUS_LABEL, upload, VISIBILITY_LABEL } from '@/lib/api';
 import { HISTORY_FIELD_LABEL, historyValue, SaleBadge } from '@/lib/property';
@@ -64,17 +64,28 @@ export default function PropertyPage() {
     } catch (e) { setError((e as Error).message); }
   }
 
+  // Kinh doanh sửa tin đang công bố → máy chủ đưa tin về "Chờ duyệt": báo rõ cho người sửa
+  const lastStatus = useRef<string | null>(null);
+  useEffect(() => {
+    if (!p) return;
+    if (lastStatus.current === 'published' && p.status === 'review' && !canPublish) {
+      setNotice('Đã lưu. Tin đã chuyển về "Chờ duyệt" và tạm ẩn khỏi website cho tới khi Super Admin duyệt và công bố lại.');
+    }
+    lastStatus.current = p.status;
+  }, [p, canPublish]);
+
   if (error && !p) return <><p className="alert error">{error}</p><Link href="/admin/projects">← Dự án</Link></>;
   if (!p) return <p className="muted">Đang tải…</p>;
 
   const published = p.status === 'published';
   const archived = p.status === 'archived';
   const perms: EditorPerms = {
-    core: !archived && canManage && (!published || canPublish),
+    core: !archived && canManage,
     sale: !archived && (canStatus || canPublish || (canManage && !published)),
     coreReason: archived ? 'Sản phẩm đã lưu trữ – khôi phục trước khi sửa.'
       : !canManage ? (canStatus ? 'Bạn chỉ được cập nhật trạng thái bán.' : undefined)
-        : published && !canPublish ? 'Sản phẩm đang công bố – chỉ người có quyền công bố mới sửa được thông tin chính. Bạn vẫn có thể đổi trạng thái bán nếu được phép.' : undefined,
+        : published && !canPublish ? 'Tin đang công bố. Nếu bạn sửa thông tin hoặc ảnh/tài liệu, tin sẽ tạm ẩn khỏi website và chuyển về "Chờ duyệt" cho tới khi Super Admin duyệt lại. Chỉ đổi trạng thái bán thì tin vẫn hiện bình thường.'
+          : p.status === 'review' && !canPublish ? 'Tin đang chờ Super Admin duyệt – bạn vẫn sửa được, tin sẽ hiện trên website sau khi được công bố.' : undefined,
   };
   const mediaEditable = perms.core;
 
@@ -109,8 +120,8 @@ export default function PropertyPage() {
         onSubmit={async (body) => {
           setNotice(null);
           await api(`/admin/properties/${id}`, { method: 'PATCH', body });
+          setNotice('Đã lưu.'); // tin vừa về "Chờ duyệt" thì thông báo được thay khi tải lại (xem lastStatus)
           await load();
-          setNotice('Đã lưu.');
         }}
       />
 

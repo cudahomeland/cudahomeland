@@ -687,14 +687,34 @@ pub fn deny_reason(user: &AuthUser, row_status: Option<&str>, changed: &[String]
         if !manage {
             return Some("Bạn chỉ được cập nhật trạng thái bán của sản phẩm".into());
         }
-        if published && !publish {
-            return Some("Sản phẩm đang công bố – cần quyền công bố để sửa thông tin".into());
-        }
+        // Không có quyền công bố (Kinh doanh) vẫn sửa được tin đang công bố: tin tự về "Chờ duyệt" (xem needs_review)
     }
     if changed.iter().any(|c| c == "sale_status") && !(status || publish || (manage && !published)) {
         return Some("Không có quyền đổi trạng thái bán của sản phẩm đang công bố".into());
     }
     None
+}
+
+/** Người không có quyền công bố sửa nội dung tin đang công bố → tin tạm ẩn, chờ người có quyền duyệt lại. */
+pub fn needs_review(user: &AuthUser, status: &str) -> bool {
+    status == "published" && has_permission(&user.role, "property.manage") && !has_permission(&user.role, "property.publish")
+}
+
+/** Đưa tin đang công bố về "Chờ duyệt" sau khi Kinh doanh sửa ảnh/tài liệu (sửa thông tin dùng transition_stmts). */
+pub fn resubmit_stmts(c: &Ctx, user: &AuthUser, property_id: &str, project_id: &str, what: &str) -> Vec<(String, Vec<P>)> {
+    vec![
+        (
+            "UPDATE properties SET status = 'review', updated_by = ?, updated_at = ? WHERE id = ? AND status = 'published'".to_string(),
+            p![&user.id, now_iso(), property_id],
+        ),
+        (
+            "INSERT INTO property_history (id, property_id, field, old_value, new_value, changed_by, source, note, changed_at)
+             VALUES (?, ?, 'status', 'published', 'review', ?, 'manual', ?, ?)"
+                .to_string(),
+            p![new_id(), property_id, &user.id, format!("Sửa {what} khi đang công bố – chờ duyệt lại"), now_iso()],
+        ),
+        c.audit_stmt(Some(&user.id), "property.resubmit", "project", Some(project_id), json!({ "propertyId": property_id, "reason": what })),
+    ]
 }
 
 pub fn can_see(user: &AuthUser, created_by: Option<&str>) -> bool {
@@ -1056,7 +1076,12 @@ pub async fn update(c: &mut Ctx, id: &str) -> ApiResult<Response> {
     }
     let parcel = validate_input(c, &row.s("project_id"), &input, false).await?;
     let mut stmts = update_stmts(&row, &input, parcel.as_ref(), &changed, &u, "manual", note.as_deref());
-    let mut detail = json!({ "propertyId": id, "code": row.s("code"), "fields": changed });
+    // Kinh doanh sửa nội dung tin đang công bố → tạm ẩn, chờ Super Admin / Admin duyệt lại (đổi trạng thái bán thì không)
+    let resubmit = needs_review(&u, &row.s("status")) && changed.iter().any(|c| c != "sale_status");
+    if resubmit {
+        stmts.extend(transition_stmts(&row, "submit", &u, "manual", Some("Sửa khi đang công bố – chờ duyệt lại")));
+    }
+    let mut detail = json!({ "propertyId": id, "code": row.s("code"), "fields": changed, "resubmitted": resubmit });
     if let Some(n) = &note {
         detail["note"] = json!(n);
     }
