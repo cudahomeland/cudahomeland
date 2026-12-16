@@ -50,8 +50,8 @@ const DIRECTION: EnumItems = &[
     ("southwest", "Tây Nam", &["SW", "TN", "Hướng Tây Nam"]),
 ];
 const LOT_FEATURE: EnumItems = &[
-    ("normal", "Lô thường", &["Thường"]), ("garden", "Lô vườn hoa", &["Vườn hoa", "Lô view vườn hoa", "View vườn hoa"]),
-    ("corner", "Lô góc", &["Góc", "Căn góc"]), ("facing_road", "Đường đâm", &["Đâm", "Lô đường đâm", "Ngã ba"]),
+    ("normal", "Lô thường", &["Thường"]), ("slot", "Lô xẻ khe", &["Xẻ khe", "Lô khe", "Khe"]),
+    ("corner", "Lô góc", &["Góc", "Căn góc"]), ("two_sides", "Lô 2 mặt thoáng", &["2 mặt thoáng", "Hai mặt thoáng", "Lô hai mặt thoáng", "2 mặt tiền"]),
 ];
 const VISIBILITY: EnumItems = &[("public", "Công khai", &[]), ("private", "Riêng tư", &[]), ("internal", "Nội bộ", &[])];
 

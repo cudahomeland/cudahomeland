@@ -386,14 +386,17 @@ export const DIRECTION_ALIASES: Partial<Record<Direction, string[]>> = {
 };
 
 /** Đặc điểm lô */
-export const LOT_FEATURES = ['normal', 'garden', 'corner', 'facing_road'] as const;
-export type LotFeature = (typeof LOT_FEATURES)[number];
+export const LOT_FEATURES = ['normal', 'slot', 'corner', 'two_sides'] as const;
+/** Giá trị cũ không còn để chọn, chỉ để hiển thị tin đã lưu trước đây */
+export const LEGACY_LOT_FEATURES = ['garden', 'facing_road'] as const;
+export type LotFeature = (typeof LOT_FEATURES)[number] | (typeof LEGACY_LOT_FEATURES)[number];
 export const LOT_FEATURE_LABEL: Record<LotFeature, string> = {
-  normal: 'Lô thường', garden: 'Lô vườn hoa', corner: 'Lô góc', facing_road: 'Đường đâm',
+  normal: 'Lô thường', slot: 'Lô xẻ khe', corner: 'Lô góc', two_sides: 'Lô 2 mặt thoáng',
+  garden: 'Lô vườn hoa', facing_road: 'Đường đâm',
 };
 export const LOT_FEATURE_ALIASES: Partial<Record<LotFeature, string[]>> = {
-  normal: ['Thường'], garden: ['Vườn hoa', 'Lô view vườn hoa', 'View vườn hoa'], corner: ['Góc', 'Căn góc'],
-  facing_road: ['Đâm', 'Lô đường đâm', 'Ngã ba'],
+  normal: ['Thường'], slot: ['Xẻ khe', 'Lô khe', 'Khe'], corner: ['Góc', 'Căn góc'],
+  two_sides: ['2 mặt thoáng', 'Hai mặt thoáng', 'Lô hai mặt thoáng', '2 mặt tiền'],
 };
 
 export const TRANSACTION_TYPES = ['sale', 'rent'] as const;

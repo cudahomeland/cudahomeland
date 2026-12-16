@@ -16,7 +16,8 @@ pub const TRANSACTION_TYPES: [&str; 2] = ["sale", "rent"];
 pub const SALE_STATUSES: [&str; 7] = ["upcoming", "available", "reserved", "deposited", "sold", "rented", "unavailable"];
 pub const LEGAL_STATUSES: [&str; 6] = ["deposit_contract", "sale_contract", "certificate", "other", "certificate_pending", "investment_approved"];
 pub const DIRECTIONS: [&str; 8] = ["east", "west", "south", "north", "northeast", "southeast", "northwest", "southwest"];
-pub const LOT_FEATURES: [&str; 4] = ["normal", "garden", "corner", "facing_road"];
+/// Gồm cả giá trị cũ (garden, facing_road) để tin đã lưu trước đây vẫn đọc/lọc/lưu được.
+pub const LOT_FEATURES: [&str; 6] = ["normal", "slot", "corner", "two_sides", "garden", "facing_road"];
 pub const VISIBILITIES: [&str; 3] = ["public", "private", "internal"];
 pub const WORKFLOW_STATUSES: [&str; 4] = ["draft", "review", "published", "archived"];
 

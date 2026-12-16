@@ -2,7 +2,7 @@
 
 import { FormEvent, useEffect, useMemo, useState } from 'react';
 import type { AdminPropertyDetail, GeoJsonGeometry } from '@/shared/types';
-import { DIRECTIONS, DIRECTION_LABEL, LEGAL_STATUS_OPTIONS, LOT_FEATURES, LOT_FEATURE_LABEL, PROPERTY_TYPE_OPTIONS, SALE_STATUSES, TRANSACTION_TYPES } from '@/shared/types';
+import { DIRECTIONS, DIRECTION_LABEL, LEGAL_STATUS_OPTIONS, LOT_FEATURES, LOT_FEATURE_LABEL, type LotFeature, PROPERTY_TYPE_OPTIONS, SALE_STATUSES, TRANSACTION_TYPES } from '@/shared/types';
 import type { LegalStatus, PropertyType } from '@/shared/types';
 import { parseLooseNumber, parsePriceVnd } from '@/shared/map-core';
 import PropertyAdminMap from '@/components/PropertyAdminMap';
@@ -152,6 +152,9 @@ export default function PropertyEditor({ projectId, boundary, initial, perms, on
             <select {...input("lotFeature")}>
               <option value="">— Chưa rõ —</option>
               {LOT_FEATURES.map((d) => <option key={d} value={d}>{LOT_FEATURE_LABEL[d]}</option>)}
+              {v.lotFeature && !(LOT_FEATURES as readonly string[]).includes(v.lotFeature) && (
+                <option value={v.lotFeature}>{LOT_FEATURE_LABEL[v.lotFeature as LotFeature] ?? v.lotFeature} (cũ)</option>
+              )}
             </select>
           </label>
           <label>Trạng thái bán
