@@ -142,7 +142,6 @@ async fn route(c: &mut Ctx, m: &str, s: &[&str]) -> ApiResult<Response> {
         ("GET", ["properties"]) => properties::search(c).await,
         ("GET", ["properties", "map"]) => properties::map_points(c).await,
         ("GET", ["properties", "shapes"]) => properties::shapes(c).await,
-        ("GET", ["parcels"]) => parcels::public_geojson(c).await,
         ("GET", ["properties", id]) => properties::detail(c, id).await,
         ("POST", ["properties", id, "view"]) => properties::record_view(c, id).await,
         ("GET", ["media", id, kind]) => media::serve(c, id, kind).await,

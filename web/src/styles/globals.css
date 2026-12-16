@@ -279,10 +279,6 @@ tr.drop-target td { box-shadow: inset 0 2px 0 #23883f; }
 .prop-pop .price { font-size: 16px; font-weight: 700; color: #b91c1c; }
 .prop-pop .badge { align-self: flex-start; }
 .prop-pop .more { color: var(--accent); font-weight: 600; text-decoration: none; margin-top: 4px; }
-.parcel-pop { min-width: 200px; display: flex; flex-direction: column; gap: 4px; }
-.parcel-pop table { margin-top: 2px; }
-.parcel-pop .muted { font-size: 12px; }
-.parcel-pop .more { color: var(--accent); font-weight: 600; text-decoration: none; margin-top: 2px; }
 .prop-filters-side { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 8px; }
 .prop-filters-side select, .prop-filters-side input { font-size: 13px; padding: 6px 8px; min-width: 0; }
 .prop-filters-side .full { grid-column: 1 / -1; }
