@@ -2,7 +2,7 @@ import type { APIRoute } from 'astro';
 import { apiGet, clip, fmtPrice, SITE_DESCRIPTION, SITE_NAME, SITE_TAGLINE } from '@/server/api';
 import { allNews, allProjects } from '@/server/feed';
 import type { Page, PropertySummary, SiteSettings } from '@/shared/types';
-import { PROPERTY_TYPE_LABEL, SALE_STATUS_LABEL } from '@/shared/types';
+import { PROPERTY_TYPE_LABEL, SALE_STATUS_LABEL, propertyHref } from '@/shared/types';
 
 // llms.txt (https://llmstxt.org): bản tóm tắt Markdown để trợ lý AI hiểu nhanh website và trích dẫn đúng nguồn.
 export const GET: APIRoute = async ({ site }) => {
@@ -35,7 +35,7 @@ export const GET: APIRoute = async ({ site }) => {
     '',
     '## Sản phẩm đang chào bán (mới nhất)',
     ...(props?.items ?? []).map(
-      (p) => `- [${p.title || `${PROPERTY_TYPE_LABEL[p.propertyType]} ${p.code}`}](${abs(`/properties/${p.id}`)}): ${PROPERTY_TYPE_LABEL[p.propertyType]}${p.areaM2 ? `, ${p.areaM2} m²` : ''}, ${fmtPrice(p.price)}, ${SALE_STATUS_LABEL[p.saleStatus]}`,
+      (p) => `- [${p.title || `${PROPERTY_TYPE_LABEL[p.propertyType]} ${p.code}`}](${abs(propertyHref(p))}): ${PROPERTY_TYPE_LABEL[p.propertyType]}${p.areaM2 ? `, ${p.areaM2} m²` : ''}, ${fmtPrice(p.price)}, ${SALE_STATUS_LABEL[p.saleStatus]}`,
     ),
     '',
     '## Tin tức',

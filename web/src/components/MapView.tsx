@@ -5,7 +5,7 @@ import maplibregl, {
   GeoJSONSource, LayerSpecification, Map as MlMap, MapGeoJSONFeature, Popup, SourceSpecification,
 } from 'maplibre-gl';
 import type { BBox, GeoJsonFeatureCollection, GeoJsonGeometry, MapLayerConfig, PublicProject } from '@/shared/types';
-import { PROPERTY_TYPE_LABEL, SALE_STATUS_LABEL } from '@/shared/types';
+import { PROPERTY_TYPE_LABEL, SALE_STATUS_LABEL, propertyHref } from '@/shared/types';
 import {
   formatPriceVnd, priceTag, SALE_STATUS_COLOR, saleStatusColorExpr, bboxToParam, clampBBox, layerIdFromMapLayer, layerIdsOf, layerSpecs, opacityUpdates, sortForRender, sourceIdOf, sourceSpec,
 } from '@/shared/map-core';
@@ -133,7 +133,7 @@ function propertyPopupHtml(p: Record<string, unknown>) {
     <div class="muted">${escapeHtml([type, rent ? 'Cho thuê' : '', area].filter(Boolean).join(' · '))}</div>
     <div class="price">${escapeHtml(price)}</div>
     <span class="badge sale" style="background:${SALE_STATUS_COLOR[status as keyof typeof SALE_STATUS_COLOR] ?? '#64748b'};color:#fff">${escapeHtml(SALE_STATUS_LABEL[status as keyof typeof SALE_STATUS_LABEL] ?? status)}</span>
-    <a class="more" href="/properties/${encodeURIComponent(String(p.id))}">Xem chi tiết →</a>
+    <a class="more" href="${escapeHtml(propertyHref({ id: String(p.id), slug: p.slug ? String(p.slug) : null }))}">Xem chi tiết →</a>
   </div>`;
 }
 

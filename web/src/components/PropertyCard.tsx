@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import type { PropertyDetail } from '@/shared/types';
+import { propertyHref, type PropertyDetail } from '@/shared/types';
 import { formatPriceVnd } from '@/shared/map-core';
 import { DIRECTION_LABEL, fmtArea, fmtPrice, fmtRoadWidth, LOT_FEATURE_LABEL, LEGAL_STATUS_LABEL, PROPERTY_TYPE_LABEL, fmtViews, recordView, SaleBadge, TRANSACTION_TYPE_LABEL } from '@/lib/property';
 import { AgentBox, callOrCopy, DEFAULT_PHONE, phoneDigits, phoneShown } from './AgentContact';
@@ -125,7 +125,7 @@ export default function PropertyCard({ id, onClose, onPanorama }: Props) {
             </p>
 
             <div className="pcard-actions">
-              <a className="btn primary" href={`/properties/${p.id}`}>Xem chi tiết</a>
+              <a className="btn primary" href={propertyHref(p)}>Xem chi tiết</a>
               {phone && (
                 <a className="btn contact" href={`tel:${phoneDigits(phone)}`} onClick={contact} title={`Gọi ${phoneShown(phone)}`}>
                   {showPhone ? `📞 ${phoneShown(phone)}` : 'Liên hệ'}

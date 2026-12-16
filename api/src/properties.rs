@@ -8,7 +8,24 @@ use crate::core::*;
 use crate::geom::{self, BBox};
 use crate::p;
 use crate::storage;
-use crate::util::like_pattern;
+use crate::util::{like_pattern, slugify};
+
+/// Đường dẫn thân thiện SEO: "<tên-không-dấu>-<8 ký tự đầu id>", ví dụ
+/// "chinh-chu-gui-ban-lo-goc-b2-1-khu-do-thi-thanh-ha-fef0319d". Phần tên chỉ để đọc;
+/// sản phẩm được tìm theo 8 ký tự cuối nên đổi tên không làm hỏng link cũ.
+pub fn property_slug(r: &Value) -> String {
+    let id = r.s("id");
+    let name = match r.os("title").filter(|t| !t.trim().is_empty()) {
+        Some(t) => t,
+        None => format!("{} {}", crate::property_import::property_type_label(&r.s("property_type")), r.s("code")),
+    };
+    format!("{}-{}", slugify(&name), id.get(..8).unwrap_or(&id))
+}
+
+/// "fef0319d" (8 ký tự hex đầu của id) – dạng ngắn dùng trong link /san-pham/…
+fn is_short_id(s: &str) -> bool {
+    s.len() == 8 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
 
 pub const PROPERTY_TYPES: [&str; 10] =
     ["villa", "townhouse", "apartment", "shophouse", "residential_land", "auction_land", "service_land", "other", "land", "office"];
@@ -58,7 +75,7 @@ pub fn to_summary(r: &Value) -> Value {
         "transactionType": r.s("transaction_type"), "areaM2": onum(r.of("area_m2")), "price": onum(r.of("price")), "saleStatus": r.s("sale_status"),
         "legalStatus": r.os("legal_status"), "roadWidthM": onum(r.of("road_width_m")), "direction": r.os("direction"), "lotFeature": r.os("lot_feature"),
         "contactPhone": r.os("contact_phone"), "location": [r7(r.f("lng")), r7(r.f("lat"))], "parcelCode": r.os("parcel_code"), "block": r.os("block"),
-        "coverUrl": r.os("cover_id").map(|i| media_url(&i, "thumb")), "viewCount": r.i("view_count"),
+        "coverUrl": r.os("cover_id").map(|i| media_url(&i, "thumb")), "viewCount": r.i("view_count"), "slug": property_slug(r),
     })
 }
 
@@ -298,7 +315,7 @@ pub async fn map_points(c: &mut Ctx) -> ApiResult<Response> {
                 "properties": {
                     "id": r.s("id"), "code": r.s("code"), "title": r.os("title"), "propertyType": r.s("property_type"),
                     "transactionType": r.s("transaction_type"), "saleStatus": r.s("sale_status"), "areaM2": onum(r.of("area_m2")),
-                    "price": onum(r.of("price")), "hasShape": r.b("has_shape"),
+                    "price": onum(r.of("price")), "hasShape": r.b("has_shape"), "slug": property_slug(r),
                 },
             })
         })
@@ -351,18 +368,20 @@ pub async fn record_view(c: &mut Ctx, id: &str) -> ApiResult<Response> {
 }
 
 pub async fn detail(c: &mut Ctx, id: &str) -> ApiResult<Response> {
-    if !is_uuid(id) {
-        return not_found("Không tìm thấy sản phẩm");
-    }
-    let Some(r) = first(
-        &c.db,
-        &format!("SELECT {}, COALESCE(pr.footprint, pc.geometry) AS shape FROM {FROM} WHERE pr.id = ? AND {PUBLIC_PROPERTY}", columns(true)),
-        &p![id],
-    )
-    .await?
-    else {
+    let sel = format!("SELECT {}, COALESCE(pr.footprint, pc.geometry) AS shape FROM {FROM} WHERE", columns(true));
+    let found = if is_uuid(id) {
+        first(&c.db, &format!("{sel} pr.id = ? AND {PUBLIC_PROPERTY}"), &p![id]).await?
+    } else if is_short_id(id) {
+        // id dạng "xxxxxxxx-…": mọi id có 8 ký tự đầu này nằm giữa "xxxxxxxx" và "xxxxxxxx." ('.' > '-') → dùng được chỉ mục khoá chính
+        first(&c.db, &format!("{sel} pr.id > ?1 AND pr.id < ?1 || '.' AND {PUBLIC_PROPERTY} ORDER BY pr.published_at LIMIT 1"), &p![id]).await?
+    } else {
+        None
+    };
+    let Some(r) = found else {
         return not_found("Không tìm thấy sản phẩm");
     };
+    let full_id = r.s("id");
+    let id = full_id.as_str();
     let media = query(
         &c.db,
         &format!(

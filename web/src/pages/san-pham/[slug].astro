@@ -1,0 +1,104 @@
+---
+import Base from '@/layouts/Base.astro';
+import SsrHeader from '@/partials/SsrHeader.astro';
+import Property from '@/islands/Property';
+import { apiGet, clip, fmtDate, fmtPrice } from '@/server/api';
+import {
+  DIRECTION_LABEL, LEGAL_STATUS_LABEL, PROPERTY_TYPE_LABEL, SALE_STATUS_LABEL, TRANSACTION_TYPE_LABEL, propertyHref, type PropertyDetail,
+} from '@/shared/types';
+
+// Link dạng /san-pham/<tên-không-dấu>-<8 ký tự đầu id>: sản phẩm tìm theo 8 ký tự cuối,
+// phần tên sai/cũ (đổi tiêu đề) → chuyển 301 về link đúng để Google chỉ giữ một địa chỉ.
+const slug = (Astro.params.slug ?? '').toLowerCase();
+const short = /(?:^|-)([0-9a-f]{8})$/.exec(slug)?.[1];
+const p = short ? await apiGet<PropertyDetail>(`/properties/${short}`) : null;
+if (p && p.slug && Astro.params.slug !== p.slug) return Astro.redirect(propertyHref(p), 301);
+if (!p) Astro.response.status = 404;
+const id = p?.id ?? '';
+const name = p ? p.title || `${PROPERTY_TYPE_LABEL[p.propertyType]} ${p.code} – ${p.projectName}` : 'Không tìm thấy sản phẩm';
+const images = (p?.media ?? []).filter((m) => m.kind === 'image');
+const cover = p?.coverUrl ?? images[0]?.url ?? null;
+const desc = p
+  ? clip(
+      `${PROPERTY_TYPE_LABEL[p.propertyType]} ${p.code} thuộc ${p.projectName}` +
+        `${p.areaM2 ? `, diện tích ${p.areaM2} m²` : ''}, giá ${fmtPrice(p.price)}, ${SALE_STATUS_LABEL[p.saleStatus].toLowerCase()}. ` +
+        (p.description ?? ''),
+    )
+  : undefined;
+const url = new URL(p ? propertyHref(p) : Astro.url.pathname, Astro.site).href;
+const available = p && ['available', 'upcoming'].includes(p.saleStatus);
+const jsonLd = p
+  ? [
+      {
+        '@context': 'https://schema.org',
+        '@type': 'RealEstateListing',
+        name,
+        description: desc,
+        url,
+        datePosted: p.publishedAt ?? undefined,
+        image: images.slice(0, 8).map((m) => new URL(m.url, Astro.site).href),
+        about: {
+          '@type': p.propertyType === 'apartment' ? 'Apartment' : ['villa', 'townhouse', 'shophouse'].includes(p.propertyType) ? 'House' : 'Place',
+          name,
+          floorSize: p.areaM2 ? { '@type': 'QuantitativeValue', value: p.areaM2, unitCode: 'MTK' } : undefined,
+          geo: { '@type': 'GeoCoordinates', longitude: p.location[0], latitude: p.location[1] },
+          containedInPlace: { '@type': 'Place', name: p.projectName },
+        },
+        offers:
+          p.price != null
+            ? {
+                '@type': 'Offer',
+                price: p.price,
+                priceCurrency: 'VND',
+                availability: available ? 'https://schema.org/InStock' : 'https://schema.org/SoldOut',
+                businessFunction: p.transactionType === 'rent' ? 'http://purl.org/goodrelations/v1#LeaseOut' : 'http://purl.org/goodrelations/v1#Sell',
+              }
+            : undefined,
+      },
+      {
+        '@context': 'https://schema.org',
+        '@type': 'BreadcrumbList',
+        itemListElement: [
+          { '@type': 'ListItem', position: 1, name: 'Trang chủ', item: new URL('/', Astro.site).href },
+          { '@type': 'ListItem', position: 2, name: p.projectName, item: new URL(`/?project=${p.projectId}`, Astro.site).href },
+          { '@type': 'ListItem', position: 3, name, item: url },
+        ],
+      },
+    ]
+  : undefined;
+if (p) Astro.response.headers.set('Cache-Control', 'public, max-age=60, s-maxage=300');
+---
+<Base title={name} description={desc} image={cover} type="product" noindex={!p} jsonLd={jsonLd}>
+  <div id="ssr" class="ssr">
+    <SsrHeader />
+    {p ? (
+      <article>
+        <p class="crumbs"><a href="/">Trang chủ</a> › <a href={`/?project=${p.projectId}`}>{p.projectName}</a></p>
+        <h1>{name}</h1>
+        {cover && <img src={cover} alt={name} width="960" height="540" style="max-width:100%;height:auto" />}
+        <dl class="facts">
+          <dt>Mã sản phẩm</dt><dd>{p.code}</dd>
+          <dt>Loại hình</dt><dd>{PROPERTY_TYPE_LABEL[p.propertyType]}</dd>
+          <dt>Hình thức</dt><dd>{TRANSACTION_TYPE_LABEL[p.transactionType]}</dd>
+          <dt>Dự án</dt><dd>{p.projectName}</dd>
+          {p.areaM2 != null && <><dt>Diện tích</dt><dd>{p.areaM2} m²</dd></>}
+          <dt>Giá</dt><dd>{fmtPrice(p.price)}</dd>
+          <dt>Tình trạng</dt><dd>{SALE_STATUS_LABEL[p.saleStatus]}</dd>
+          {p.legalStatus && <><dt>Pháp lý</dt><dd>{LEGAL_STATUS_LABEL[p.legalStatus]}</dd></>}
+          {p.direction && <><dt>Hướng</dt><dd>{DIRECTION_LABEL[p.direction]}</dd></>}
+          {p.roadWidthM != null && <><dt>Đường rộng</dt><dd>{p.roadWidthM} m</dd></>}
+          {p.block && <><dt>Phân khu</dt><dd>{p.block}</dd></>}
+          {p.parcelCode && <><dt>Mã lô</dt><dd>{p.parcelCode}</dd></>}
+          {p.publishedAt && <><dt>Ngày đăng</dt><dd>{fmtDate(p.publishedAt)}</dd></>}
+        </dl>
+        {p.description && <p style="white-space:pre-line">{p.description}</p>}
+      </article>
+    ) : (
+      <>
+        <h1>Không tìm thấy sản phẩm</h1>
+        <p><a href="/">← Về bản đồ</a></p>
+      </>
+    )}
+  </div>
+  <Property client:only="react" url={Astro.url.pathname} params={{ id }} />
+</Base>

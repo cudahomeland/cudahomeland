@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import type { BBox, Page, PropertySummary } from '@/shared/types';
-import { DIRECTIONS, LOT_FEATURES, PROPERTY_TYPE_OPTIONS, SALE_STATUSES } from '@/shared/types';
+import { DIRECTIONS, LOT_FEATURES, PROPERTY_TYPE_OPTIONS, SALE_STATUSES, propertyHref } from '@/shared/types';
 import { bboxToParam, parsePriceVnd } from '@/shared/map-core';
 import {
   DIRECTION_LABEL, fmtArea, fmtPrice, LOT_FEATURE_LABEL, PROPERTY_TYPE_LABEL, qs, SALE_STATUS_COLOR, SALE_STATUS_LABEL, SaleBadge,
@@ -105,7 +105,7 @@ export default function PropertyPanel({ bbox, selectedId, onQueryChange, onSelec
             <span className="line"><strong>{p.code}</strong><SaleBadge status={p.saleStatus} /></span>
             <small>{[PROPERTY_TYPE_LABEL[p.propertyType], fmtArea(p.areaM2)].join(' · ')}</small>
             <span className="line"><span className="price">{fmtPrice(p.price, p.transactionType)}</span>
-              <a href={`/properties/${p.id}`} onClick={(e) => e.stopPropagation()} className="small">Chi tiết</a></span>
+              <a href={propertyHref(p)} onClick={(e) => e.stopPropagation()} className="small">Chi tiết</a></span>
           </span>
         </div>
       ))}

@@ -16,6 +16,11 @@ const MAX_IMPORT_ROWS: usize = 5000;
 
 type EnumItems = &'static [(&'static str, &'static str, &'static [&'static str])];
 
+/// Nhãn tiếng Việt của loại sản phẩm ("townhouse" → "Liền kề").
+pub(crate) fn property_type_label(key: &str) -> &'static str {
+    PROPERTY_TYPE.iter().find(|(k, _, _)| *k == key).map(|(_, l, _)| *l).unwrap_or("San pham")
+}
+
 const PROPERTY_TYPE: EnumItems = &[
     ("villa", "Biệt thự", &["BT"]),
     ("townhouse", "Liền kề", &["Nhà liền kề", "LK"]),

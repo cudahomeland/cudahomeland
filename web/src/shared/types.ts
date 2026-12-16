@@ -464,6 +464,13 @@ export interface PropertySummary {
   coverUrl: string | null;
   /** Số lượt xem (mở thẻ thông tin / trang chi tiết) */
   viewCount: number;
+  /** "<tên-không-dấu>-<8 ký tự đầu id>" – link trang chi tiết /san-pham/<slug> */
+  slug?: string;
+}
+
+/** Link trang chi tiết sản phẩm (thân thiện SEO). Thiếu slug → dùng 8 ký tự đầu id, trang sẽ chuyển 301 về link đầy đủ. */
+export function propertyHref(p: { id: string; slug?: string | null }): string {
+  return `/san-pham/${p.slug || p.id.slice(0, 8)}`;
 }
 
 export interface PropertyMedia {

@@ -4,7 +4,7 @@ import SsrHeader from '@/partials/SsrHeader.astro';
 import Home from '@/islands/Home';
 import { apiGet, clip, fmtPrice, SITE_DESCRIPTION, SITE_NAME } from '@/server/api';
 import type { NewsSummary, Page, PropertySummary, PublicProject } from '@/shared/types';
-import { PROPERTY_TYPE_LABEL, SALE_STATUS_LABEL } from '@/shared/types';
+import { PROPERTY_TYPE_LABEL, SALE_STATUS_LABEL, propertyHref } from '@/shared/types';
 
 // Trang chủ có tham số chọn dự án/sản phẩm (?project=…&property=…) → canonical luôn là "/"
 const [projects, news, props] = await Promise.all([
@@ -60,7 +60,7 @@ Astro.response.headers.set('Cache-Control', 'public, max-age=60, s-maxage=300');
         <ul class="cards">
           {props.items.map((p) => (
             <li>
-              <h3><a href={`/properties/${p.id}`}>{p.title || `${PROPERTY_TYPE_LABEL[p.propertyType]} ${p.code}`}</a></h3>
+              <h3><a href={propertyHref(p)}>{p.title || `${PROPERTY_TYPE_LABEL[p.propertyType]} ${p.code}`}</a></h3>
               <p>{PROPERTY_TYPE_LABEL[p.propertyType]} · {p.areaM2 ? `${p.areaM2} m²` : ''} · {fmtPrice(p.price)} · {SALE_STATUS_LABEL[p.saleStatus]}</p>
             </li>
           ))}

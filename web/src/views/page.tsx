@@ -5,6 +5,7 @@ import dynamic from 'next/dynamic';
 import type {
   BBox, MapLayerConfig, Model3D, Panorama, PanoramaProject, PlanningCategory, ProjectMapConfig, PropertySummary, PublicProject,
 } from '@/shared/types';
+import { propertyHref } from '@/shared/types';
 import { imageTileUrl, sortForRender } from '@/shared/map-core';
 import { SocialLinksBar } from '@/components/Social';
 import MapView, { LayerLoadStatus, LayerUiState } from '@/components/MapView';
@@ -341,7 +342,7 @@ export default function HomePage() {
                       {picked.propertyCode && picked.kind === 'model' && <div>Sản phẩm {picked.propertyCode}</div>}
                       {picked.kind === 'property' && picked.saleStatus && <div>{picked.saleStatus}</div>}
                       {picked.height !== undefined && <div>Chiều cao ước tính {picked.height} m</div>}
-                      {picked.propertyId && <a href={`/properties/${picked.propertyId}`}>Xem chi tiết sản phẩm →</a>}
+                      {picked.propertyId && <a href={propertyHref({ id: picked.propertyId })}>Xem chi tiết sản phẩm →</a>}
                     </div>
                   ) : <p className="muted small">Bấm vào công trình/mô hình để xem thông tin.</p>}
                 </div>
@@ -460,7 +461,7 @@ export default function HomePage() {
           {mode === '360' && pano && (
             <div className="mode-overlay">
               <PanoramaViewer pano={pano} onNavigate={openPano}
-                propertyHref={pano.propertyId ? `/properties/${pano.propertyId}` : null}
+                propertyHref={pano.propertyId ? propertyHref({ id: pano.propertyId }) : null}
                 onOpenMap={(loc) => { setMode('2d'); fly(pointBBox(loc, 0.0008)); }} />
             </div>
           )}

@@ -60,7 +60,7 @@ test.describe('SSR (không cần JavaScript)', () => {
   });
 
   test('trang sản phẩm có RealEstateListing kèm toạ độ + giá', async ({ page }) => {
-    const r = await page.goto(`/properties/${prop.id}`);
+    const r = await page.goto(`/san-pham/${prop.id.slice(0, 8)}`);
     expect(r!.status()).toBe(200);
     await expect(page.locator('h1')).toContainText(prop.code);
     const ld = (await jsonLd(await r!.text())).flat(2);
@@ -70,7 +70,7 @@ test.describe('SSR (không cần JavaScript)', () => {
   });
 
   test('sản phẩm / tin không tồn tại → 404 + noindex', async ({ page }) => {
-    for (const path of ['/properties/00000000-0000-4000-8000-000000000000', '/tin-tuc/khong-co-bai-nay', '/duong-dan-la']) {
+    for (const path of ['/properties/00000000-0000-4000-8000-000000000000', '/san-pham/khong-co-san-pham-0000abcd', '/san-pham/abc', '/tin-tuc/khong-co-bai-nay', '/duong-dan-la']) {
       const r = await page.goto(path);
       expect(r!.status(), path).toBe(404);
       expect(await page.locator('meta[name="robots"]').getAttribute('content'), path).toContain('noindex');
@@ -130,7 +130,8 @@ test.describe('Tệp cho máy đọc', () => {
     expect(r.headers()['content-type']).toContain('xml');
     const xml = await r.text();
     expect(xml).toContain(`/tin-tuc/${news.slug}`);
-    expect(xml).toContain(`/properties/${prop.id}`);
+    expect(xml).toMatch(new RegExp(`/san-pham/[a-z0-9-]+-${prop.id.slice(0, 8)}</loc>`));
+    expect(xml).not.toContain('/properties/');
     expect(xml).not.toContain(f.projects.internal);
     expect(xml).not.toContain(f.projects.draft);
   });
