@@ -183,6 +183,8 @@ export interface AdminUser {
   phone: string | null;
   /** Ảnh chân dung (null = chưa có) */
   avatarUrl: string | null;
+  /** Số tin đăng của người này (xóa người dùng phải chuyển tin cho người khác) */
+  propertyCount: number;
 }
 
 export interface AuditLogEntry {

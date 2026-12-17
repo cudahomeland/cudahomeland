@@ -3,7 +3,7 @@
 use serde_json::{json, Value};
 use worker::Response;
 
-use crate::auth::{hash_password, revoke_all_sessions, ROLES};
+use crate::auth::{has_global_scope, has_permission, hash_password, revoke_all_sessions, ROLES};
 use crate::core::*;
 use crate::p;
 use crate::properties::{avatar_url, normalize_contact_phone};
@@ -17,14 +17,15 @@ fn avatar_key(id: &str) -> String {
 }
 
 const SELECT: &str = "SELECT u.id, u.email, u.full_name, u.role, u.is_active, u.last_login_at, u.created_at, u.phone, u.avatar_updated_at,
-  (SELECT group_concat(a.project_id) FROM project_user_access a WHERE a.user_id = u.id) AS project_ids FROM users u";
+  (SELECT group_concat(a.project_id) FROM project_user_access a WHERE a.user_id = u.id) AS project_ids,
+  (SELECT count(*) FROM properties pr WHERE pr.created_by = u.id) AS property_count FROM users u";
 
 fn to_admin(r: &Value) -> Value {
     let ids: Vec<String> = r.os("project_ids").map(|s| s.split(',').filter(|x| !x.is_empty()).map(String::from).collect()).unwrap_or_default();
     json!({
         "id": r.s("id"), "email": r.s("email"), "fullName": r.s("full_name"), "role": r.s("role"), "isActive": r.b("is_active"),
         "lastLoginAt": r.os("last_login_at"), "createdAt": r.s("created_at"), "projectIds": ids, "phone": r.os("phone"),
-        "avatarUrl": avatar_url(&r.s("id"), r.os("avatar_updated_at")),
+        "avatarUrl": avatar_url(&r.s("id"), r.os("avatar_updated_at")), "propertyCount": r.i("property_count"),
     })
 }
 
@@ -44,7 +45,7 @@ pub async fn list(c: &mut Ctx) -> ApiResult<Response> {
     json_ok(&rows.iter().map(to_admin).collect::<Vec<_>>())
 }
 
-fn check_password(p: &str) -> ApiResult<()> {
+pub(crate) fn check_password(p: &str) -> ApiResult<()> {
     let n = p.chars().count();
     if n < 10 {
         return bad("Mật khẩu tối thiểu 10 ký tự");
@@ -173,6 +174,60 @@ pub async fn update(c: &mut Ctx, id: &str) -> ApiResult<Response> {
         revoke_all_sessions(c, id).await?;
     }
     json_ok(&get(c, id).await?)
+}
+
+/// Xoá hẳn người dùng (DELETE /admin/users/:id?transferTo=<id người nhận tin>).
+/// Tin đăng không bị xoá: còn tin thì bắt buộc chọn người nhận (người này thành "Nhân viên tư vấn" của tin).
+/// Phiên đăng nhập và quyền dự án xoá theo; nhật ký giữ lại email, họ tên của người bị xoá.
+pub async fn delete(c: &mut Ctx, id: &str) -> ApiResult<Response> {
+    let actor = c.require("user.manage")?;
+    if actor.id == id {
+        return bad("Không thể tự xóa tài khoản của chính mình");
+    }
+    let target = get(c, id).await?;
+    let count = target.i("propertyCount");
+    let transfer = c.q("transferTo").map(str::to_lowercase);
+    if count > 0 {
+        let Some(to) = &transfer else {
+            return conflict(format!("Người này đang có {count} tin đăng. Hãy chọn người nhận các tin này trước khi xóa."));
+        };
+        if to == id {
+            return bad("Người nhận tin phải là người khác");
+        }
+        let to_user = get(c, to).await?;
+        let role = to_user.s("role");
+        if !to_user.b("isActive") || !has_permission(&role, "property.manage") {
+            return bad("Người nhận tin phải đang hoạt động và có quyền quản lý sản phẩm");
+        }
+        if !has_global_scope(&role) {
+            let missing = query(
+                &c.db,
+                "SELECT DISTINCT p.code FROM properties pr JOIN projects p ON p.id = pr.project_id
+                  WHERE pr.created_by = ? AND pr.project_id NOT IN (SELECT project_id FROM project_user_access WHERE user_id = ?) ORDER BY p.code",
+                &p![id, to],
+            )
+            .await?;
+            if !missing.is_empty() {
+                let codes: Vec<String> = missing.iter().map(|r| r.s("code")).collect();
+                return bad(format!("Người nhận chưa được cấp dự án: {}. Hãy cấp dự án cho người này trước.", codes.join(", ")));
+            }
+        }
+    }
+    let mut stmts = vec![];
+    if count > 0 {
+        stmts.push(("UPDATE properties SET created_by = ? WHERE created_by = ?".to_string(), p![transfer.clone(), id]));
+    }
+    stmts.push(("DELETE FROM sessions WHERE user_id = ?".into(), p![id]));
+    stmts.push(("DELETE FROM project_user_access WHERE user_id = ?".into(), p![id]));
+    stmts.push(("DELETE FROM users WHERE id = ?".into(), p![id]));
+    let detail = json!({
+        "email": target.s("email"), "fullName": target.s("fullName"), "role": target.s("role"),
+        "properties": count, "transferredTo": if count > 0 { transfer } else { None },
+    });
+    stmts.push(c.audit_stmt(Some(&actor.id), "user.delete", "user", Some(id), detail));
+    batch(&c.db, stmts).await?;
+    let _ = c.bucket.delete(avatar_key(id)).await;
+    Ok(Response::empty()?.with_status(204))
 }
 
 pub async fn set_projects(c: &mut Ctx, id: &str) -> ApiResult<Response> {

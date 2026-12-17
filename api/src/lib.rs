@@ -106,6 +106,7 @@ async fn route(c: &mut Ctx, m: &str, s: &[&str]) -> ApiResult<Response> {
         ("POST", ["auth", "login"]) => auth::login(c).await,
         ("POST", ["auth", "logout"]) => auth::logout(c).await,
         ("GET", ["auth", "me"]) => auth::me(c).await,
+        ("POST", ["auth", "password"]) => auth::change_password(c).await,
 
         // ---- công khai: dự án, bản đồ
         ("GET", ["projects"]) => projects::list(c).await,
@@ -286,6 +287,7 @@ async fn route(c: &mut Ctx, m: &str, s: &[&str]) -> ApiResult<Response> {
         ("GET", ["admin", "users"]) => users::list(c).await,
         ("POST", ["admin", "users"]) => users::create(c).await,
         ("PATCH", ["admin", "users", id]) => users::update(c, id).await,
+        ("DELETE", ["admin", "users", id]) => users::delete(c, id).await,
         ("PUT", ["admin", "users", id, "projects"]) => users::set_projects(c, id).await,
         ("POST", ["admin", "users", id, "avatar"]) => users::set_avatar(c, id).await,
         ("DELETE", ["admin", "users", id, "avatar"]) => users::remove_avatar(c, id).await,

@@ -54,10 +54,10 @@ test('quản trị: đăng nhập sai báo lỗi, đúng thì vào bảng điề
   const errors = trackErrors(page);
   await page.goto('/admin/login');
   await page.getByLabel(/email/i).fill(f.users.admin.email);
-  await page.getByLabel(/mật khẩu/i).fill('sai-mat-khau-123');
+  await page.getByLabel('Mật khẩu', { exact: true }).fill('sai-mat-khau-123');
   await page.getByRole('button', { name: /đăng nhập/i }).click();
   await expect(page.locator('body')).toContainText(/không đúng/i);
-  await page.getByLabel(/mật khẩu/i).fill(password());
+  await page.getByLabel('Mật khẩu', { exact: true }).fill(password());
   await page.getByRole('button', { name: /đăng nhập/i }).click();
   await expect(page).not.toHaveURL(/\/admin\/login/);
   await page.goto('/admin/projects');
@@ -70,7 +70,7 @@ test('quản trị: đăng nhập sai báo lỗi, đúng thì vào bảng điề
 test('quản trị: SALES không thấy menu quản lý người dùng', async ({ page }) => {
   await page.goto('/admin/login');
   await page.getByLabel(/email/i).fill(f.users.sales.email);
-  await page.getByLabel(/mật khẩu/i).fill(password());
+  await page.getByLabel('Mật khẩu', { exact: true }).fill(password());
   await page.getByRole('button', { name: /đăng nhập/i }).click();
   await expect(page).not.toHaveURL(/\/admin\/login/);
   await expect(page.getByRole('link', { name: /người dùng/i })).toHaveCount(0);

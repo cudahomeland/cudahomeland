@@ -6,12 +6,14 @@ import { useEffect, useState } from 'react';
 import type { AuthUser } from '@/shared/types';
 import { api, ApiError, ROLE_LABEL } from '@/lib/api';
 import { AuthContext } from './auth-context';
+import { OwnPasswordDialog } from './password-dialogs';
 
 export default function AdminLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const [user, setUser] = useState<AuthUser | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [changingPassword, setChangingPassword] = useState(false);
   const isLogin = pathname === '/admin/login';
 
   useEffect(() => {
@@ -68,10 +70,11 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
             ))}
             <Link href="/">Bản đồ</Link>
           </nav>
-          <span className="who">{user.fullName} · {ROLE_LABEL[user.role]}</span>
+          <span className="who">{user.fullName} · {ROLE_LABEL[user.role]}<br /><button type="button" className="link" onClick={() => setChangingPassword(true)}>Đổi mật khẩu</button></span>
           <button className="btn ghost" onClick={logout}>Đăng xuất</button>
         </header>
         <main className="admin-main">{children}</main>
+        {changingPassword && <OwnPasswordDialog onClose={() => setChangingPassword(false)} />}
       </div>
     </AuthContext.Provider>
   );

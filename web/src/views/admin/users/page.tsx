@@ -6,6 +6,8 @@ import { ROLES } from '@/shared/types';
 import { api, ROLE_LABEL, upload } from '@/lib/api';
 import { useAuth, useCan } from '../auth-context';
 import { initialOf } from '@/components/AgentContact';
+import PasswordInput from '@/components/PasswordInput';
+import { Dialog, OwnPasswordDialog, ResetPasswordDialog } from '../password-dialogs';
 
 export default function UsersPage() {
   const me = useAuth();
@@ -14,6 +16,9 @@ export default function UsersPage() {
   const [projects, setProjects] = useState<AdminProject[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [passwordOf, setPasswordOf] = useState<AdminUser | null>(null);
+  const [deleting, setDeleting] = useState<AdminUser | null>(null);
 
   const load = useCallback(() => {
     api<AdminUser[]>('/admin/users').then(setUsers).catch((e) => setError(e.message));
@@ -31,9 +36,10 @@ export default function UsersPage() {
     <>
       <div className="page-head"><h1>Người dùng</h1></div>
       {error && <p className="alert error">{error}</p>}
+      {notice && <p className="alert ok" role="status">{notice}</p>}
       <CreateUser onCreated={load} />
       {users && (
-        <table className="table">
+        <table className="table users">
           <thead><tr><th>Ảnh</th><th>Email</th><th>Họ tên / SĐT</th><th>Vai trò</th><th>Dự án được cấp</th><th>Trạng thái</th><th></th></tr></thead>
           <tbody>
             {users.map((u) => (
@@ -47,14 +53,68 @@ export default function UsersPage() {
                     <td>{ROLE_LABEL[u.role]}</td>
                     <td>{u.role === 'SUPER_ADMIN' ? <i className="muted">Toàn hệ thống</i> : u.projectIds.map(projectName).join(', ') || '—'}</td>
                     <td>{u.isActive ? <span className="badge s-published">Hoạt động</span> : <span className="badge s-archived">Đã khóa</span>}</td>
-                    <td><button className="btn small" onClick={() => setEditing(u.id)}>Sửa</button></td>
+                    <td>
+                      <div className="user-actions">
+                        <button className="btn small" onClick={() => { setNotice(null); setEditing(u.id); }}>Sửa</button>
+                        <button className="btn small" onClick={() => { setNotice(null); setPasswordOf(u); }}>Đổi mật khẩu</button>
+                        {u.id !== me.id && <button className="btn small danger" onClick={() => { setNotice(null); setDeleting(u); }}>Xóa</button>}
+                      </div>
+                    </td>
                   </tr>
                 )
             ))}
           </tbody>
         </table>
       )}
+      {passwordOf && (passwordOf.id === me.id
+        ? <OwnPasswordDialog onClose={() => setPasswordOf(null)} />
+        : <ResetPasswordDialog user={passwordOf} onClose={() => setPasswordOf(null)}
+            onDone={() => { setNotice(`Đã đổi mật khẩu cho ${passwordOf.fullName} (${passwordOf.email}). Người này phải đăng nhập lại bằng mật khẩu mới.`); setPasswordOf(null); }} />)}
+      {deleting && users && (
+        <DeleteUserDialog user={deleting} users={users} meId={me.id} onClose={() => setDeleting(null)}
+          onDone={(msg) => { setNotice(msg); setDeleting(null); load(); }} />
+      )}
     </>
+  );
+}
+
+/** Xóa hẳn người dùng. Tin đăng được giữ lại: còn tin thì phải chọn người nhận. */
+function DeleteUserDialog({ user, users, meId, onClose, onDone }: { user: AdminUser; users: AdminUser[]; meId: string; onClose: () => void; onDone: (msg: string) => void }) {
+  const receivers = users.filter((u) => u.id !== user.id && u.isActive && u.role !== 'CUSTOMER');
+  const [to, setTo] = useState(meId);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const n = user.propertyCount;
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true); setError(null);
+    try {
+      await api(`/admin/users/${user.id}${n > 0 ? `?transferTo=${to}` : ''}`, { method: 'DELETE' });
+      const receiver = receivers.find((u) => u.id === to);
+      onDone(`Đã xóa người dùng ${user.fullName} (${user.email}).${n > 0 && receiver ? ` Đã chuyển ${n} tin đăng cho ${receiver.fullName}.` : ''}`);
+    } catch (err) { setError((err as Error).message); setBusy(false); }
+  }
+
+  return (
+    <Dialog title="Xóa người dùng" onClose={onClose}>
+      <form onSubmit={submit}>
+        <p>Xóa hẳn <b>{user.fullName}</b> ({user.email})? Người này sẽ không đăng nhập được nữa. Không thể hoàn tác.</p>
+        {n > 0 && (
+          <label>Chuyển {n} tin đăng của người này cho
+            <select value={to} onChange={(e) => setTo(e.target.value)}>
+              {receivers.map((u) => <option key={u.id} value={u.id}>{u.fullName} – {ROLE_LABEL[u.role]}</option>)}
+            </select>
+            <span className="muted small">Tin vẫn hiện trên website. Người nhận thành “Nhân viên tư vấn” của các tin này.</span>
+          </label>
+        )}
+        {error && <p className="alert error">{error}</p>}
+        <div className="row">
+          <button className="btn danger" disabled={busy}>{busy ? 'Đang xóa…' : 'Xóa người dùng'}</button>
+          <button type="button" className="btn ghost" onClick={onClose}>Hủy</button>
+        </div>
+      </form>
+    </Dialog>
   );
 }
 
@@ -93,7 +153,7 @@ function CreateUser({ onCreated }: { onCreated: () => void }) {
         </select>
       </label>
       <label>Mật khẩu ban đầu * (≥ 10 ký tự)
-        <input type="password" autoComplete="new-password" required minLength={10} value={v.password} onChange={(e) => setV({ ...v, password: e.target.value })} />
+        <PasswordInput autoComplete="new-password" required minLength={10} value={v.password} onChange={(e) => setV({ ...v, password: e.target.value })} />
       </label>
       {error && <p className="alert error full">{error}</p>}
       <div className="full row">
@@ -111,7 +171,6 @@ function EditUser({ user, projects, isSelf, onDone }: { user: AdminUser; project
   const [photo, setPhoto] = useState<File | null>(null);
   const [dropPhoto, setDropPhoto] = useState(false);
   const [isActive, setIsActive] = useState(user.isActive);
-  const [password, setPassword] = useState('');
   const [selected, setSelected] = useState<string[]>(user.projectIds);
   const [error, setError] = useState<string | null>(null);
 
@@ -123,7 +182,6 @@ function EditUser({ user, projects, isSelf, onDone }: { user: AdminUser; project
       if (phone.trim() !== (user.phone ?? '')) body.phone = phone.trim() || null;
       if (role !== user.role) body.role = role;
       if (isActive !== user.isActive) body.isActive = isActive;
-      if (password) body.password = password;
       if (Object.keys(body).length) await api(`/admin/users/${user.id}`, { method: 'PATCH', body });
       const changedProjects = [...selected].sort().join() !== [...user.projectIds].sort().join();
       if (photo) await uploadAvatar(user.id, photo);
@@ -161,7 +219,6 @@ function EditUser({ user, projects, isSelf, onDone }: { user: AdminUser; project
             ))}
           </div>
         )}
-        <input type="password" autoComplete="new-password" placeholder="Đặt lại mật khẩu (để trống = giữ nguyên)" value={password} onChange={(e) => setPassword(e.target.value)} />
         {error && <p className="alert error">{error}</p>}
       </td>
       <td>

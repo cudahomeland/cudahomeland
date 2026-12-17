@@ -276,6 +276,45 @@ pub async fn me(c: &mut Ctx) -> ApiResult<Response> {
     json_ok(c.user()?)
 }
 
+/// Người dùng tự đổi mật khẩu: phải nhập đúng mật khẩu hiện tại (giới hạn số lần sai như đăng nhập).
+/// Giữ phiên đang dùng, đăng xuất mọi thiết bị khác.
+pub async fn change_password(c: &mut Ctx) -> ApiResult<Response> {
+    let u = c.user()?.clone();
+    let b = c.body().await?;
+    let current = b.get("currentPassword").and_then(Value::as_str).unwrap_or("").to_string();
+    let new = b.get("newPassword").and_then(Value::as_str).unwrap_or("").to_string();
+    if current.is_empty() || current.chars().count() > 200 {
+        return bad("Vui lòng nhập mật khẩu hiện tại");
+    }
+    crate::users::check_password(&new)?;
+    if new == current {
+        return bad("Mật khẩu mới phải khác mật khẩu hiện tại");
+    }
+    let key = format!("password|{}", u.id);
+    let fails = first(&c.db, "SELECT count(*) AS n FROM login_failures WHERE key = ? AND created_at > ?", &p![&key, iso_offset(-LOGIN_WINDOW_MS)]).await?;
+    if fails.map(|r| r.i("n")).unwrap_or(0) >= LOGIN_MAX_FAILURES {
+        return Err(ApiError::TooMany("Nhập sai mật khẩu quá nhiều lần. Vui lòng thử lại sau 15 phút.".into(), 900));
+    }
+    let hash = first(&c.db, "SELECT password_hash FROM users WHERE id = ?", &p![&u.id]).await?.map(|r| r.s("password_hash")).unwrap_or_default();
+    if !verify_password(&current, &hash) {
+        exec(&c.db, "INSERT INTO login_failures (key, created_at) VALUES (?, ?)", &p![&key, now_iso()]).await?;
+        return bad("Mật khẩu hiện tại không đúng");
+    }
+    let now = now_iso();
+    let keep = c.session_token.as_deref().map(hash_token).unwrap_or_default();
+    batch(
+        &c.db,
+        vec![
+            ("UPDATE users SET password_hash = ?, updated_by = ?, updated_at = ? WHERE id = ?".into(), p![hash_password(&new), &u.id, &now, &u.id]),
+            ("UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND token_hash <> ? AND revoked_at IS NULL".into(), p![&now, &u.id, keep]),
+            ("DELETE FROM login_failures WHERE key = ?".into(), p![&key]),
+            c.audit_stmt(Some(&u.id), "auth.password_change", "user", Some(&u.id), json!({})),
+        ],
+    )
+    .await?;
+    Ok(Response::empty()?.with_status(204))
+}
+
 pub async fn revoke_all_sessions(c: &Ctx, user_id: &str) -> ApiResult<()> {
     exec(&c.db, "UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL", &p![now_iso(), user_id]).await?;
     Ok(())
