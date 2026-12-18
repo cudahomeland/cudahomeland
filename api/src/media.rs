@@ -115,7 +115,6 @@ pub async fn upload(c: &mut Ctx, property_id: &str) -> ApiResult<Response> {
     let checksum = crate::auth::sha256_hex(&data);
     let size = data.len();
     storage::put(&c.bucket, &key, data, mime).await?;
-    let has_cover = first(&c.db, "SELECT 1 AS x FROM property_media WHERE property_id = ? AND kind = 'image' AND archived_at IS NULL LIMIT 1", &p![property_id]).await?.is_some();
     let resubmit = if crate::properties::needs_review(&u, &prop.s("status")) {
         crate::properties::resubmit_stmts(c, &u, property_id, &project_id, "ảnh/tài liệu")
     } else {
@@ -127,10 +126,12 @@ pub async fn upload(c: &mut Ctx, property_id: &str) -> ApiResult<Response> {
             (
                 "INSERT INTO property_media (id, property_id, project_id, kind, original_name, storage_key, mime_type, size_bytes, checksum,
                    width, height, caption, visibility, is_cover, sort_order, scan_status, uploaded_by, created_at)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(sort_order), 0) + 10 FROM property_media WHERE property_id = ?), 'skipped', ?, ?)"
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                   ? AND NOT EXISTS (SELECT 1 FROM property_media WHERE property_id = ? AND kind = 'image' AND archived_at IS NULL),
+                   (SELECT COALESCE(MAX(sort_order), 0) + 10 FROM property_media WHERE property_id = ?), 'skipped', ?, ?)"
                     .into(),
                 p![&id, property_id, &project_id, kind, &name, &key, mime, size, &checksum, width, height, caption, &visibility,
-                   kind == "image" && !has_cover, property_id, &u.id, now_iso()],
+                   kind == "image", property_id, property_id, &u.id, now_iso()],
             ),
             c.audit_stmt(
                 Some(&u.id),

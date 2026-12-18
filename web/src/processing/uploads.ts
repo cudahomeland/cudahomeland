@@ -49,6 +49,10 @@ async function stretch(src: Blob, w: number, h: number, quality: number) {
   }
 }
 
+/** Ảnh gốc sản phẩm lớn hơn mức này được nén lại trước khi gửi */
+const ORIGINAL_MAX_PX = 2560;
+const ORIGINAL_MAX_BYTES = 1.5 * 1024 * 1024;
+
 const webpOk = (b: Blob) => b.type === 'image/webp';
 
 /** Bổ sung các trường ảnh đã xử lý vào form theo từng loại tải lên. Trả false nếu không áp dụng. */
@@ -56,11 +60,20 @@ export async function prepareUpload(path: string, form: FormData): Promise<void>
   const file = form.get('file');
   if (!(file instanceof File)) return;
 
-  // Ảnh sản phẩm: bản hiển thị ≤ 1600 px + ảnh nhỏ ≤ 480 px (JPEG nền trắng)
+  // Ảnh sản phẩm: bản hiển thị ≤ 1600 px + ảnh nhỏ ≤ 480 px (JPEG nền trắng).
+  // Bản gốc lớn (> 2560 px hoặc > 1,5 MB) nén lại còn ≤ 2560 px JPEG để tải lên nhanh (bỏ luôn EXIF/GPS).
   if (/^\/admin\/properties\/[^/]+\/media$/.test(path) && isImage(file)) {
-    const size = await imageSize(file);
+    let size = await imageSize(file);
     form.set('display', await fit(file, 1600, 'image/jpeg', 0.82, '#ffffff'), 'display.jpg');
     form.set('thumb', await fit(file, 480, 'image/jpeg', 0.78, '#ffffff'), 'thumb.jpg');
+    if (Math.max(size.width, size.height) > ORIGINAL_MAX_PX || file.size > ORIGINAL_MAX_BYTES) {
+      const small = await fit(file, ORIGINAL_MAX_PX, 'image/jpeg', 0.88, '#ffffff');
+      if (small.size < file.size) {
+        const k = Math.min(1, ORIGINAL_MAX_PX / Math.max(size.width, size.height));
+        size = { width: Math.max(1, Math.round(size.width * k)), height: Math.max(1, Math.round(size.height * k)) };
+        form.set('file', small, file.name.replace(/\.[^.]*$/, '') + '.jpg');
+      }
+    }
     form.set('width', String(size.width));
     form.set('height', String(size.height));
     return;

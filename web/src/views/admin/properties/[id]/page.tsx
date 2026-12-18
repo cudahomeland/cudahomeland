@@ -162,6 +162,9 @@ interface UploadJob {
   error?: string;
 }
 
+/** Số file gửi cùng lúc khi tải nhiều ảnh (nhanh hơn gửi lần lượt, không quá tải máy yếu khi thu nhỏ ảnh) */
+const UPLOAD_PARALLEL = 3;
+
 const fmtDuration = (s: number) => (s < 60 ? `${Math.max(1, Math.round(s))} giây` : `${Math.floor(s / 60)} phút ${Math.round(s % 60)} giây`);
 
 function MediaSection({ property, editable, onChanged }: { property: AdminPropertyDetail; editable: boolean; onChanged: () => Promise<unknown> }) {
@@ -187,16 +190,28 @@ function MediaSection({ property, editable, onChanged }: { property: AdminProper
     const update = (i: number, ch: Partial<UploadJob>) => { state = state.map((j, k) => (k === i ? { ...j, ...ch } : j)); setJobs(state); };
     setJobs(state);
     setSpeed(0);
-    let sentBefore = 0; // byte đã gửi xong của các file trước
+    // Byte đã gửi của từng file (gửi song song nhiều file → tốc độ tính theo tổng)
+    const sent = list.map(() => 0);
     const samples: [number, number][] = [];
-    const sample = (bytes: number) => {
+    const sample = () => {
+      const bytes = sent.reduce((n, x) => n + x, 0);
       const now = performance.now();
       samples.push([now, bytes]);
       while (samples.length > 2 && now - samples[0][0] > 4000) samples.shift();
       const [t0, b0] = samples[0];
       if (now - t0 > 400) setSpeed(((bytes - b0) * 1000) / (now - t0));
     };
-    for (let i = 0; i < list.length; i++) {
+    // Tải lại danh sách ảnh tối đa 1 lần mỗi 1,5 giây (không tải lại cả trang sau từng ảnh)
+    let refreshing: Promise<unknown> | null = null;
+    let refreshAgain = false;
+    const refresh = () => {
+      if (refreshing) { refreshAgain = true; return; }
+      refreshing = Promise.all([onChanged().catch(() => undefined), new Promise((r) => setTimeout(r, 1500))]).finally(() => {
+        refreshing = null;
+        if (refreshAgain) { refreshAgain = false; refresh(); }
+      });
+    };
+    const send = async (i: number) => {
       const f = list[i];
       const form = new FormData();
       form.append('visibility', f.type === 'application/pdf' ? 'private' : visibility);
@@ -206,22 +221,28 @@ function MediaSection({ property, editable, onChanged }: { property: AdminProper
         await upload<PropertyMedia>(`/admin/properties/${property.id}/media`, form, (_pct, loaded, total) => {
           if (loaded == null || total == null) return;
           update(i, { status: 'uploading', loaded, total });
-          sample(sentBefore + loaded);
+          sent[i] = loaded;
+          sample();
         });
-        sentBefore += state[i].total || f.size;
         update(i, { status: 'done', loaded: state[i].total, total: state[i].total });
-        await onChanged(); // ảnh vừa tải hiện ngay, số ảnh tăng dần
+        refresh(); // ảnh vừa tải hiện dần
       } catch (e) {
-        sentBefore += state[i].loaded;
         update(i, { status: 'error', error: (e as Error).message });
       }
-    }
+    };
+    // Gửi song song UPLOAD_PARALLEL file một lúc (mỗi file: thu nhỏ trên máy rồi gửi)
+    let next = 0;
+    await Promise.all(Array.from({ length: Math.min(UPLOAD_PARALLEL, list.length) }, async () => {
+      while (next < list.length) await send(next++);
+    }));
+    while (refreshing) await refreshing;
+    await onChanged().catch(() => undefined);
     setSpeed(0);
   }
 
   const done = jobs.filter((j) => j.status === 'done').length;
   const failed = jobs.filter((j) => j.status === 'error').length;
-  const current = jobs.findIndex((j) => j.status === 'preparing' || j.status === 'uploading');
+  const preparing = jobs.some((j) => j.status === 'preparing');
   // Tổng byte: file đã/đang gửi lấy đúng kích thước yêu cầu; file chờ ước theo tỉ lệ yêu cầu/file gốc của các file đã gửi
   const known = jobs.filter((j) => j.total > 0);
   const ratio = known.length ? known.reduce((n, j) => n + j.total, 0) / known.reduce((n, j) => n + j.size, 0) : 1.1;
@@ -269,7 +290,7 @@ function MediaSection({ property, editable, onChanged }: { property: AdminProper
               {formatBytes(Math.round(sentBytes))} / {busy ? '~' : ''}{formatBytes(Math.round(totalBytes))}
               {busy && speed > 0 && <> · {formatBytes(Math.round(speed))}/s</>}
               {eta != null && <> · còn khoảng {fmtDuration(eta)}</>}
-              {busy && current >= 0 && jobs[current].status === 'preparing' && <> · đang thu nhỏ ảnh trên máy</>}
+              {busy && preparing && <> · đang thu nhỏ ảnh trên máy</>}
             </span>
             {!busy && <button type="button" className="btn small" onClick={() => setJobs([])}>Đóng</button>}
           </div>

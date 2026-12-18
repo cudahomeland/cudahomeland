@@ -1,5 +1,5 @@
 // Tải nhiều ảnh sản phẩm: bảng tiến độ cho biết đang tải tấm thứ mấy / tổng, dung lượng, tốc độ, thời gian còn lại;
-// từng file có trạng thái riêng (xong / lỗi); ảnh xong tấm nào hiện ngay tấm đó.
+// gửi song song 3 file một lúc; từng file có trạng thái riêng (xong / lỗi); ảnh xong tấm nào hiện ngay tấm đó.
 import { deflateSync } from 'node:zlib';
 import { expect, test } from '@playwright/test';
 import { API_URL } from '../../env';
@@ -39,10 +39,10 @@ test('tải 3 ảnh + 1 file hỏng: thấy 1/4…, %, tốc độ, còn bao lâ
   await expect(panel.getByText(/Đang tải \d\/4 file/)).toBeVisible();
   await expect(panel.getByText(/\d+(\.\d)? (KB|MB)\/s/)).toBeVisible({ timeout: 30_000 });
   await expect(panel.getByText(/còn khoảng/)).toBeVisible();
-  await expect(panel.locator('.upload-item.uploading')).toHaveCount(1);
-  // ảnh đầu xong → hiện ngay khi các ảnh sau còn đang tải
-  await expect(page.getByRole('heading', { name: 'Ảnh và tài liệu (1)' })).toBeVisible({ timeout: 60_000 });
-  await expect(panel.getByText(/Đang tải [2-4]\/4 file/)).toBeVisible();
+  // gửi song song: nhiều file cùng đang tải một lúc
+  await expect.poll(() => panel.locator('.upload-item.uploading').count(), { timeout: 30_000 }).toBeGreaterThan(1);
+  // ảnh xong tấm nào hiện tấm đó, không chờ cả lượt
+  await expect(page.getByRole('heading', { name: /Ảnh và tài liệu \([1-3]\)/ })).toBeVisible({ timeout: 60_000 });
 
   await expect(panel.getByText('Đã tải xong 3/4 file')).toBeVisible({ timeout: 120_000 });
   await expect(panel.getByText('1 lỗi')).toBeVisible();
@@ -52,6 +52,29 @@ test('tải 3 ảnh + 1 file hỏng: thấy 1/4…, %, tốc độ, còn bao lâ
   await expect(page.getByRole('heading', { name: 'Ảnh và tài liệu (3)' })).toBeVisible();
   const w = await panel.locator('.upload-bar i').evaluate((el) => (el as HTMLElement).style.width);
   expect(w).toBe('100%');
+  // gửi cùng lúc vẫn chỉ có đúng 1 ảnh bìa
+  const media = (await ok(admin.get(`${P}/admin/properties/${p.id}`))).media as { isCover: boolean }[];
+  expect(media.filter((m) => m.isCover)).toHaveLength(1);
   await panel.getByRole('button', { name: 'Đóng' }).click();
   await expect(panel).toHaveCount(0);
+});
+
+test('ảnh gốc lớn được nén còn ≤ 2560 px JPEG trước khi gửi; ảnh nhỏ giữ nguyên', async ({ page }) => {
+  test.setTimeout(180_000);
+  const admin = await login(f.users.admin.email, API_URL);
+  await page.context().addCookies((await admin.storageState()).cookies);
+  const p = await ok(admin.post(`${P}/admin/projects/${f.projects.pub}/properties`, { data: { code: uniq('NEN-'), location: [105.83, 21.025] } }), 201);
+  await page.goto(`/admin/properties/${p.id}`);
+  const big = noisyPng(3200, 1200, 5);
+  const small = noisyPng(800, 600, 6);
+  await page.locator('input[type=file][accept*=".webp"]').setInputFiles([
+    { name: 'mat-bang-lon.png', mimeType: 'image/png', buffer: big },
+    { name: 'anh-nho.png', mimeType: 'image/png', buffer: small },
+  ]);
+  await expect(page.locator('.upload-panel').getByText('Đã tải xong 2/2 file')).toBeVisible({ timeout: 120_000 });
+  const media = (await ok(admin.get(`${P}/admin/properties/${p.id}`))).media as { originalName: string; mimeType: string; sizeBytes: number; width: number; height: number }[];
+  const b = media.find((m) => m.originalName.startsWith('mat-bang-lon'))!;
+  expect(b).toMatchObject({ originalName: 'mat-bang-lon.jpg', mimeType: 'image/jpeg', width: 2560, height: 960 });
+  expect(b.sizeBytes).toBeLessThan(big.length / 2);
+  expect(media.find((m) => m.originalName === 'anh-nho.png')).toMatchObject({ mimeType: 'image/png', sizeBytes: small.length, width: 800 });
 });
