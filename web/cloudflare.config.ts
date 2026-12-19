@@ -12,6 +12,8 @@ export default defineConfig({
     compatibilityDate: '2026-11-01',
     compatibilityFlags: ['nodejs_compat'],
     observability: { enabled: true },
+    // Phục vụ file .html trong public/ đúng địa chỉ (vd. file xác minh Google Search Console), không tự chuyển hướng bỏ đuôi .html
+    assets: { htmlHandling: 'none' },
     // Tên miền riêng (zone cudahomeland.vn trên Cloudflare). www chuyển về tên miền chính trong middleware.
     domains: ["cudahomeland.vn", "www.cudahomeland.vn"],
     env: {
