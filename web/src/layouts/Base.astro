@@ -42,7 +42,8 @@ const graph = [
 ];
 // Thẻ Google (Google Tag Manager → Google Analytics): chỉ trên tên miền thật, không gắn ở khu quản trị
 // (máy chạy thử/test không làm sai số liệu; không đếm lượt nhân viên làm việc trong trang quản trị)
-const GTM_ID = 'GTM-KSQSVQCG';
+// Hai vùng chứa Tag Manager, dùng chung một dataLayer
+const GTM_IDS = ['GTM-KSQSVQCG', 'GTM-MZT9H5RT'];
 const analytics = Astro.url.hostname === 'cudahomeland.vn' && !Astro.url.pathname.startsWith('/admin');
 // Chống chèn </script> qua dữ liệu người dùng
 // Thay bằng chuỗi thoát kiểu \u003c: JSON vẫn đọc ra ký tự gốc nhưng HTML không thấy thẻ đóng </script>
@@ -57,7 +58,7 @@ const ld = JSON.stringify(graph)
 <html lang="vi">
   <head>
     <meta charset="utf-8" />
-    {analytics && <script is:inline async src={`https://www.googletagmanager.com/gtm.js?id=${GTM_ID}`}></script>}
+    {analytics && GTM_IDS.map((id) => <script is:inline async src={`https://www.googletagmanager.com/gtm.js?id=${id}`}></script>)}
     {analytics && <script is:inline>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('js',new Date());</script>}
     <!-- Có JS: che nội dung tĩnh (#ssr, dành cho máy tìm kiếm) bằng màn hình chờ tới khi ứng dụng sẵn sàng; quá 12 s vẫn chưa xong thì hiện lại -->
     <script is:inline>document.documentElement.classList.add("js");setTimeout(function(){if(document.getElementById("ssr"))document.documentElement.classList.remove("js")},12000)</script>
