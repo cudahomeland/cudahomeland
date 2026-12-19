@@ -6,7 +6,8 @@ const CSP = [
   // 'unsafe-eval': giao diện widget CesiumJS (knockout); 'wasm-unsafe-eval': bộ giải nén mô hình 3D (Draco/KTX2)
   // static.cloudflareinsights.com: beacon Cloudflare Web Analytics (Cloudflare tự chèn vào trang)
   // blob:: worker của Cesium (dựng lưới mặt đất) nạp mã bằng importScripts(blob:…) — thiếu thì cảnh 3D đen xì, chỉ còn sao
-  "script-src 'self' blob: https://static.cloudflareinsights.com 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'",
+  // www.googletagmanager.com: thẻ Google (Tag Manager/Analytics); số liệu gửi về *.google-analytics.com qua connect-src https:
+  "script-src 'self' blob: https://static.cloudflareinsights.com https://www.googletagmanager.com 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'",
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob: https:",
   "font-src 'self' data:",
