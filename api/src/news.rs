@@ -46,20 +46,21 @@ fn image_key(post: &str, id: &str, thumb: bool) -> String {
     format!("news/{post}/{id}{}.webp", if thumb { "-thumb" } else { "" })
 }
 
-/// Mã 6 ký tự cố định cuối link bài (phần sau dấu "-" cuối của slug đã lưu)
-fn slug_code(stored: &str) -> &str {
-    stored.rsplit('-').next().unwrap_or(stored)
-}
-
-/// Link bài luôn theo tiêu đề hiện tại: "<tiêu-đề-không-dấu>-<mã 6 ký tự>". Đổi tiêu đề → link đổi theo,
-/// link cũ vẫn mở được (tìm theo mã) và trang web chuyển 301 về link mới.
-fn news_slug(r: &Value) -> String {
-    format!("{}-{}", slugify(&r.s("title")), slug_code(&r.s("slug")))
+/// Link bài = tiêu đề không dấu ("xa-binh-minh-lay-y-kien-…"); trùng với bài khác thì thêm "-2", "-3"…
+async fn unique_slug(c: &Ctx, title: &str, id: &str) -> ApiResult<String> {
+    let base = slugify(title);
+    for i in 1..1000 {
+        let s = if i == 1 { base.clone() } else { format!("{base}-{i}") };
+        if first(&c.db, "SELECT 1 AS x FROM news_posts WHERE slug = ? AND id <> ?", &p![&s, id]).await?.is_none() {
+            return Ok(s);
+        }
+    }
+    Ok(format!("{base}-{}", hex::encode(random_bytes(3))))
 }
 
 fn to_summary(r: &Value) -> Value {
     json!({
-        "id": r.s("id"), "slug": news_slug(r), "title": r.s("title"), "summary": r.os("summary"),
+        "id": r.s("id"), "slug": r.s("slug"), "title": r.s("title"), "summary": r.os("summary"),
         "coverUrl": r.os("cover_image_id").map(|i| image_url(&i, true)), "projects": r.j("projects", json!([])),
         "publishedAt": r.os("published_at"), "viewCount": r.i("view_count"), "authorName": r.os("author_name"), "featured": r.b("featured"),
     })
@@ -135,13 +136,15 @@ pub async fn categories(c: &mut Ctx) -> ApiResult<Response> {
 
 pub async fn detail(c: &mut Ctx, slug: &str) -> ApiResult<Response> {
     let pn = public_news();
-    // Khớp đúng slug đã lưu, hoặc theo mã 6 ký tự cuối (link cũ / tiêu đề đã đổi)
-    let code = slug_code(slug);
-    let code = if code.len() == 6 && code.bytes().all(|b| b.is_ascii_hexdigit()) { format!("%-{}", code.to_ascii_lowercase()) } else { String::new() };
+    // Link hiện tại của bài, hoặc link cũ (trước khi đổi tiêu đề / bỏ mã cuối link) → trang web chuyển 301 về link hiện tại
     let Some(r) = first(
         &c.db,
-        &format!("SELECT {} FROM {FROM} WHERE (n.slug = ? OR n.slug LIKE ?) AND {pn} ORDER BY n.slug = ? DESC LIMIT 1", columns(true)),
-        &p![slug, &code, slug],
+        &format!(
+            "SELECT {} FROM {FROM} WHERE (n.slug = ? OR n.id = (SELECT post_id FROM news_slug_redirects WHERE slug = ?)) AND {pn}
+              ORDER BY n.slug = ? DESC LIMIT 1",
+            columns(true)
+        ),
+        &p![slug, slug, slug],
     )
     .await?
     else {
@@ -356,10 +359,10 @@ pub async fn create(c: &mut Ctx) -> ApiResult<Response> {
         c.assert_access(&u, pid).await?;
     }
     let title = v.title.unwrap().trim().to_string();
-    let slug = format!("{}-{}", slugify(&title), hex::encode(random_bytes(3)));
     let id = new_id();
+    let slug = unique_slug(c, &title, &id).await?;
     let now = now_iso();
-    let mut stmts = vec![(
+    let mut stmts = vec![("DELETE FROM news_slug_redirects WHERE slug = ?".to_string(), p![&slug]), (
         "INSERT INTO news_posts (id, slug, title, summary, content, featured, created_by, updated_by, created_at, updated_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
             .to_string(),
@@ -391,9 +394,19 @@ pub async fn update(c: &mut Ctx, id: &str) -> ApiResult<Response> {
     }
     let mut sets = vec![];
     let mut params: Vec<P> = vec![];
+    // Đổi tiêu đề → đổi link theo; link cũ lưu lại để chuyển 301
+    let mut slug_stmts = vec![];
     if let Some(t) = &v.title {
         sets.push("title = ?");
         params.push(t.trim().into());
+        let old = row.s("slug");
+        let new = unique_slug(c, t.trim(), id).await?;
+        if new != old {
+            sets.push("slug = ?");
+            params.push(new.clone().into());
+            slug_stmts.push(("DELETE FROM news_slug_redirects WHERE slug = ?".to_string(), p![&new]));
+            slug_stmts.push(("INSERT OR REPLACE INTO news_slug_redirects (slug, post_id, created_at) VALUES (?, ?, ?)".to_string(), p![&old, id, now_iso()]));
+        }
     }
     if let Some(s) = &v.summary {
         sets.push("summary = ?");
@@ -416,7 +429,8 @@ pub async fn update(c: &mut Ctx, id: &str) -> ApiResult<Response> {
     }
     let fields: Vec<&String> = b.as_object().map(|o| o.keys().collect()).unwrap_or_default();
     params.extend(p![&u.id, now_iso(), id]);
-    let mut stmts = vec![(format!("UPDATE news_posts SET {}updated_by = ?, updated_at = ? WHERE id = ?", sets.iter().map(|s| format!("{s}, ")).collect::<String>()), params)];
+    let mut stmts = slug_stmts;
+    stmts.push((format!("UPDATE news_posts SET {}updated_by = ?, updated_at = ? WHERE id = ?", sets.iter().map(|s| format!("{s}, ")).collect::<String>()), params));
     if let Some(pids) = &v.project_ids {
         stmts.push(("DELETE FROM news_projects WHERE post_id = ?".into(), p![id]));
         for pid in pids {
