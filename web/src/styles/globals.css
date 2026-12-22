@@ -803,7 +803,10 @@ td .file-badge { width: 38px; height: 44px; font-size: 10px; }
 .art-crumb a { color: var(--accent); text-decoration: none; font-weight: 600; }
 .art-crumb a:hover { text-decoration: underline; }
 .art-badge { padding: 4px 12px; border-radius: 999px; background: #fef3c7; color: #92400e; border: 1px solid #fcd34d; font-size: 13px; font-weight: 700; }
-.art-hero h1 { margin: 0; font-size: 38px; line-height: 1.22; letter-spacing: -.01em; color: #12381d; }
+.art-hero h1 { margin: 0; font-size: 38px; line-height: 1.22; letter-spacing: -.01em; color: #12381d; text-wrap: balance; }
+/* Tiêu đề dài: chữ nhỏ dần để không chiếm 5–6 dòng */
+.art-hero h1.mid { font-size: 33px; }
+.art-hero h1.long { font-size: 29px; line-height: 1.25; }
 .art-lead { margin: 0; font-size: 18px; line-height: 1.6; color: #334155; border-left: 4px solid var(--accent); padding-left: 14px; }
 .art-meta { display: flex; align-items: center; gap: 12px; margin-top: 4px; }
 .art-avatar { width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center; background: var(--accent); color: #fff; font-weight: 800; font-size: 18px; flex-shrink: 0; box-shadow: 0 0 0 3px #fff; }
@@ -870,7 +873,8 @@ td .file-badge { width: 38px; height: 44px; font-size: 10px; }
 @media (max-width: 600px) {
   .art-hero-inner, .art-hero-inner.with-cover { grid-template-columns: 1fr; padding: 20px 14px 24px; gap: 18px; }
   .art-hero-text { gap: 10px; }
-  .art-hero h1 { font-size: 27px; }
+  .art-hero h1, .art-hero h1.mid { font-size: 27px; }
+  .art-hero h1.long { font-size: 23px; }
   .art-lead { font-size: 16px; }
   .art-layout { margin-top: 16px; padding: 0 8px; gap: 14px; }
   .art-body { padding: 18px 16px 22px; border-radius: 12px; }

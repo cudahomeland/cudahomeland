@@ -8,6 +8,8 @@ import type { NewsDetail } from '@/shared/types';
 
 const slug = Astro.params.slug ?? '';
 const n = await apiGet<NewsDetail>(`/news/${encodeURIComponent(slug)}`);
+// Link cũ / tiêu đề đã đổi → chuyển 301 về link hiện tại của bài
+if (n && n.slug && n.slug !== slug) return Astro.redirect(`/tin-tuc/${n.slug}`, 301);
 if (!n) {
   Astro.response.status = 404;
 }

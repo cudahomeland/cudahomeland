@@ -87,7 +87,7 @@ export default function NewsArticlePage() {
             )) : <Link href="/tin-tuc?du-an=chung">Tin chung</Link>}
           </nav>
           {n.featured && <span className="art-badge">⭐ Tin nổi bật</span>}
-          <h1>{n.title}</h1>
+          <h1 className={n.title.length > 90 ? 'long' : n.title.length > 60 ? 'mid' : undefined}>{n.title}</h1>
           {n.summary && <p className="art-lead">{n.summary}</p>}
           <div className="art-meta">
             <span className="art-avatar" aria-hidden>{initial}</span>

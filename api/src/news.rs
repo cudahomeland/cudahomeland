@@ -46,9 +46,20 @@ fn image_key(post: &str, id: &str, thumb: bool) -> String {
     format!("news/{post}/{id}{}.webp", if thumb { "-thumb" } else { "" })
 }
 
+/// Mã 6 ký tự cố định cuối link bài (phần sau dấu "-" cuối của slug đã lưu)
+fn slug_code(stored: &str) -> &str {
+    stored.rsplit('-').next().unwrap_or(stored)
+}
+
+/// Link bài luôn theo tiêu đề hiện tại: "<tiêu-đề-không-dấu>-<mã 6 ký tự>". Đổi tiêu đề → link đổi theo,
+/// link cũ vẫn mở được (tìm theo mã) và trang web chuyển 301 về link mới.
+fn news_slug(r: &Value) -> String {
+    format!("{}-{}", slugify(&r.s("title")), slug_code(&r.s("slug")))
+}
+
 fn to_summary(r: &Value) -> Value {
     json!({
-        "id": r.s("id"), "slug": r.s("slug"), "title": r.s("title"), "summary": r.os("summary"),
+        "id": r.s("id"), "slug": news_slug(r), "title": r.s("title"), "summary": r.os("summary"),
         "coverUrl": r.os("cover_image_id").map(|i| image_url(&i, true)), "projects": r.j("projects", json!([])),
         "publishedAt": r.os("published_at"), "viewCount": r.i("view_count"), "authorName": r.os("author_name"), "featured": r.b("featured"),
     })
@@ -124,7 +135,16 @@ pub async fn categories(c: &mut Ctx) -> ApiResult<Response> {
 
 pub async fn detail(c: &mut Ctx, slug: &str) -> ApiResult<Response> {
     let pn = public_news();
-    let Some(r) = first(&c.db, &format!("SELECT {} FROM {FROM} WHERE n.slug = ? AND {pn}", columns(true)), &p![slug]).await? else {
+    // Khớp đúng slug đã lưu, hoặc theo mã 6 ký tự cuối (link cũ / tiêu đề đã đổi)
+    let code = slug_code(slug);
+    let code = if code.len() == 6 && code.bytes().all(|b| b.is_ascii_hexdigit()) { format!("%-{}", code.to_ascii_lowercase()) } else { String::new() };
+    let Some(r) = first(
+        &c.db,
+        &format!("SELECT {} FROM {FROM} WHERE (n.slug = ? OR n.slug LIKE ?) AND {pn} ORDER BY n.slug = ? DESC LIMIT 1", columns(true)),
+        &p![slug, &code, slug],
+    )
+    .await?
+    else {
         return not_found("Không tìm thấy bài viết");
     };
     let ids: Vec<String> = r.j("projects", json!([])).as_array().map(|a| a.iter().filter_map(|p| p["id"].as_str().map(String::from)).collect()).unwrap_or_default();

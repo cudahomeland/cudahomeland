@@ -31,14 +31,42 @@ pub fn normalize_key(s: &str) -> String {
     out
 }
 
-/// "Khởi công Khu đô thị Thanh Hà!" → "khoi-cong-khu-do-thi-thanh-ha"
+/// Độ dài tối đa phần chữ của slug (cắt ở ranh giới từ, không cắt đôi một chữ)
+pub const SLUG_MAX: usize = 120;
+
+/// "Khởi công Khu đô thị Thanh Hà!" → "khoi-cong-khu-do-thi-thanh-ha".
+/// Dài quá SLUG_MAX thì bỏ bớt các chữ cuối (giống slugify ở web/src/shared/types.ts).
 pub fn slugify(s: &str) -> String {
-    let k = normalize_key(s).replace('_', "-");
-    let mut out: String = k.chars().take(80).collect();
-    while out.ends_with('-') {
-        out.pop();
+    let k = normalize_key(s);
+    let mut out = String::new();
+    for w in k.split('_').filter(|w| !w.is_empty()) {
+        let extra = if out.is_empty() { 0 } else { 1 };
+        if out.len() + extra + w.len() > SLUG_MAX {
+            if out.is_empty() {
+                out = w.chars().take(SLUG_MAX).collect();
+            }
+            break;
+        }
+        if extra == 1 {
+            out.push('-');
+        }
+        out.push_str(w);
     }
     if out.is_empty() { "bai-viet".into() } else { out }
+}
+
+#[cfg(test)]
+mod slug_tests {
+    use super::slugify;
+    #[test]
+    fn cat_o_ranh_gioi_tu() {
+        let t = "Xã Bình Minh lấy ý kiến nhân dân về phương án bồi thường, hỗ trợ, tái định cư phục vụ hai dự án giao thông";
+        assert_eq!(slugify(t), "xa-binh-minh-lay-y-kien-nhan-dan-ve-phuong-an-boi-thuong-ho-tro-tai-dinh-cu-phuc-vu-hai-du-an-giao-thong");
+        assert_eq!(slugify("Khởi công Khu đô thị Thanh Hà!"), "khoi-cong-khu-do-thi-thanh-ha");
+        assert_eq!(slugify("!!!"), "bai-viet");
+        assert_eq!(slugify(&"a".repeat(200)).len(), 120);
+        assert!(slugify(&"tu ".repeat(60)).len() <= 120 && !slugify(&"tu ".repeat(60)).ends_with('-'));
+    }
 }
 
 /// Header Content-Disposition theo RFC 6266/5987 (hỗ trợ tên tiếng Việt).

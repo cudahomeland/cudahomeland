@@ -470,10 +470,19 @@ export interface PropertySummary {
   slug?: string;
 }
 
-/** "Khu đô thị Thanh Hà" → "khu-do-thi-thanh-ha" (bỏ dấu tiếng Việt, chữ thường, nối bằng "-"). */
+/**
+ * "Khu đô thị Thanh Hà" → "khu-do-thi-thanh-ha" (bỏ dấu tiếng Việt, chữ thường, nối bằng "-").
+ * Tối đa 120 ký tự (đủ cho hầu hết tiêu đề), cắt ở ranh giới từ (giống slugify ở api/src/util.rs).
+ */
 export function slugify(s: string): string {
-  return s.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[đĐ]/g, 'd').toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-').replace(/^-+/, '').slice(0, 80).replace(/-+$/, '');
+  const words = s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[đĐ]/g, 'd').toLowerCase()
+    .split(/[^a-z0-9]+/).filter(Boolean);
+  let out = '';
+  for (const w of words) {
+    if (out.length + (out ? 1 : 0) + w.length > 120) { if (!out) out = w.slice(0, 120); break; }
+    out += (out ? '-' : '') + w;
+  }
+  return out;
 }
 
 /** Phần tên dự án trong link /du-an/<slug> */
