@@ -1,5 +1,5 @@
 // Bài viết: ô "Nhận tư vấn" thay ô Chia sẻ ở cột bên – nút Gọi/Zalo, mẫu họ tên + SĐT, dự án điền sẵn theo bài,
-// đứng yên khi cuộn (máy tính); gửi xong vào mục Liên hệ của trang quản trị. Chia sẻ vẫn còn ở cuối bài.
+// gửi xong vào mục Liên hệ của trang quản trị. Chia sẻ vẫn còn ở cuối bài.
 import { expect, test } from '@playwright/test';
 import { API_URL } from '../../env';
 import { P, fixtures, login, ok, uniq } from '../../helpers';
@@ -14,7 +14,7 @@ async function article(title: string) {
   return { admin, slug: n.slug as string };
 }
 
-test('máy tính: ô Nhận tư vấn ở đầu cột, đứng yên khi cuộn; gửi SĐT → vào mục Liên hệ kèm dự án và tên bài', async ({ page }) => {
+test('máy tính: ô Nhận tư vấn ở đầu cột; gửi SĐT → vào mục Liên hệ kèm dự án và tên bài', async ({ page }) => {
   const title = `Tin tư vấn ${uniq()}`;
   const { admin, slug } = await article(title);
   await page.setViewportSize({ width: 1366, height: 800 });
@@ -29,12 +29,13 @@ test('máy tính: ô Nhận tư vấn ở đầu cột, đứng yên khi cuộn;
   // Chia sẻ vẫn còn ở cuối bài
   await expect(page.locator('.art-foot-share').getByRole('button', { name: /Facebook/ })).toBeVisible();
 
-  // cuộn sâu: ô vẫn ở trong màn hình
-  await page.mouse.wheel(0, 3000);
-  await page.waitForTimeout(400);
-  const box = await card.boundingBox();
-  expect(box!.y).toBeGreaterThanOrEqual(0);
-  expect(box!.y).toBeLessThan(60);
+  // cuộn sâu: cột bên cuộn như cũ, ô không còn đứng yên riêng ở đầu màn hình
+  expect(await page.locator('.art-side').evaluate((el) => getComputedStyle(el).position)).toBe('static');
+  expect(await card.evaluate((el) => getComputedStyle(el).position)).toBe('static');
+  const top0 = (await card.boundingBox())!.y;
+  await page.mouse.wheel(0, 1500);
+  await expect.poll(async () => (await card.boundingBox())!.y).toBeLessThan(top0 - 1000);
+  await card.scrollIntoViewIfNeeded();
 
   // gửi thiếu → báo lỗi; đủ → cảm ơn
   await card.getByRole('button', { name: 'Nhận thông tin' }).click();
