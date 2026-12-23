@@ -23,7 +23,8 @@ export default function AllPropertiesPage() {
   const canManage = useCan('property.manage');
   const canStatus = useCan('property.status');
   const canPublish = useCan('property.publish');
-  const canDelete = useCan('property.delete');
+  // Quản trị xoá mọi tin; người đăng tin (Kinh doanh…) xoá tin của mình – máy chủ bỏ qua tin không được xoá, kèm lý do
+  const canDelete = useCan('property.delete') || canManage;
   const [projects, setProjects] = useState<AdminProject[]>([]);
   const [projectsLoaded, setProjectsLoaded] = useState(false);
   const [f, setF] = useState(EMPTY_FILTER);

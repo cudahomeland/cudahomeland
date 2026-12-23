@@ -1,5 +1,6 @@
 // Xoá hẳn sản phẩm (ADMIN/SUPER_ADMIN): từng cái (DELETE /admin/properties/:id) hoặc hàng loạt (bulk action "delete").
-// Ảnh, lịch sử bị xoá theo; mã sản phẩm dùng lại được; SALES/GIS không xoá được; nhật ký ghi lại.
+// Ảnh, lịch sử bị xoá theo; mã sản phẩm dùng lại được; SALES/GIS không xoá được tin của người khác nhưng xoá được tin
+// do chính mình đăng; nhật ký ghi lại.
 import { expect, test } from '@playwright/test';
 import { P, PNG_1x1, fixtures, login, ok, uniq } from '../../helpers';
 
@@ -40,7 +41,7 @@ test('ADMIN xoá một sản phẩm: biến mất khỏi quản trị + trang c�
   expect(JSON.stringify(items)).toContain(p.code);
 });
 
-test('xoá hàng loạt: ADMIN xoá được; SALES/GIS bị từ chối từng dòng, gọi xoá lẻ → 403', async () => {
+test('xoá hàng loạt: ADMIN xoá được; SALES/GIS bị từ chối với tin người khác, gọi xoá lẻ → 403/404', async () => {
   const admin = await login(f.users.admin.email);
   const a = await makeProperty(admin);
   const b = await makeProperty(admin);
@@ -51,7 +52,8 @@ test('xoá hàng loạt: ADMIN xoá được; SALES/GIS bị từ chối từng 
     const r = await ok(u.post(url, { data: { ids: [a.id], action: 'delete' } }));
     expect(r.done).toBe(0);
     expect(r.skipped.map((s: { id: string; reason: string }) => s.reason).join(' ')).toMatch(/quyền|Không thuộc/);
-    await ok(u.delete(`${P}/admin/properties/${a.id}`), 403);
+    // GIS thấy tin nhưng không được xoá (403); Kinh doanh không thấy tin người khác (404)
+    expect((await u.delete(`${P}/admin/properties/${a.id}`)).status()).toBe(who === f.users.sales.email ? 404 : 403);
     await u.dispose();
   }
   await ok(admin.get(`${P}/admin/properties/${a.id}`));
@@ -64,4 +66,29 @@ test('xoá hàng loạt: ADMIN xoá được; SALES/GIS bị từ chối từng 
   // xoá lại → không còn trong dự án
   const again = await ok(admin.post(url, { data: { ids: [a.id], action: 'delete' } }));
   expect(again.done).toBe(0);
+});
+
+test('người đăng (SALES/GIS) xoá được tin của chính mình – lẻ và hàng loạt, cả tin đang công bố', async () => {
+  const admin = await login(f.users.admin.email);
+  const url = `${P}/admin/projects/${f.projects.pub}/properties/bulk`;
+  for (const who of [f.users.sales.email, f.users.gis.email]) {
+    const u = await login(who);
+    const mk = async () => (await ok(u.post(`${P}/admin/projects/${f.projects.pub}/properties`, { data: { code: uniq('OWN-'), location: [105.83, 21.025] } }), 201)).id as string;
+    const one = await mk();
+    const own = await mk();
+    const other = await makeProperty(admin);
+    // tin đang công bố của mình cũng xoá được
+    await ok(admin.post(`${P}/admin/properties/${one}/publish`));
+    const r1 = await ok(u.delete(`${P}/admin/properties/${one}`));
+    expect(r1.ok).toBe(true);
+    await ok(admin.get(`${P}/admin/properties/${one}`), 404);
+    // hàng loạt: tin của mình xoá, tin người khác bỏ qua
+    const r = await ok(u.post(url, { data: { ids: [own, other.id], action: 'delete' } }));
+    expect(r.done).toBe(1);
+    expect(r.skipped.length).toBe(1);
+    expect(r.skipped[0].id).toBe(other.id);
+    await ok(admin.get(`${P}/admin/properties/${own}`), 404);
+    await ok(admin.get(`${P}/admin/properties/${other.id}`));
+    await u.dispose();
+  }
 });

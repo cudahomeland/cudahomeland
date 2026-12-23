@@ -73,7 +73,8 @@ function ProductsTab({ projectId, onChanged }: { projectId: string; onChanged: (
   const canManage = useCan('property.manage');
   const canStatus = useCan('property.status');
   const canPublish = useCan('property.publish');
-  const canDelete = useCan('property.delete');
+  // Quản trị xoá mọi tin; người đăng tin (Kinh doanh…) xoá tin của mình – máy chủ bỏ qua tin không được xoá, kèm lý do
+  const canDelete = useCan('property.delete') || canManage;
   const [f, setF] = useState({ q: '', type: '', saleStatus: '', status: '', visibility: '', sort: 'code' });
   const [offset, setOffset] = useState(0);
   const [data, setData] = useState<Page<AdminProperty> | null>(null);

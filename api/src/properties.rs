@@ -94,6 +94,7 @@ pub fn to_admin(r: &Value) -> Value {
     o.insert("hasFootprint".into(), json!(r.b("has_footprint")));
     o.insert("publishedAt".into(), json!(r.os("published_at")));
     o.insert("updatedAt".into(), json!(r.s("updated_at")));
+    o.insert("createdBy".into(), json!(r.os("created_by")));
     v
 }
 
@@ -737,6 +738,19 @@ pub fn resubmit_stmts(c: &Ctx, user: &AuthUser, property_id: &str, project_id: &
     ]
 }
 
+/** Xoá hẳn: quản trị (property.delete) xoá mọi tin; người có quyền đăng tin (Kinh doanh…) xoá tin do chính mình đăng. */
+pub fn delete_deny(user: &AuthUser, created_by: Option<&str>) -> Option<String> {
+    if has_permission(&user.role, "property.delete") {
+        None
+    } else if !has_permission(&user.role, "property.manage") {
+        Some("Không có quyền xoá sản phẩm".into())
+    } else if created_by != Some(user.id.as_str()) {
+        Some("Không có quyền xoá tin của người khác – chỉ xoá được tin do bạn đăng".into())
+    } else {
+        None
+    }
+}
+
 pub fn can_see(user: &AuthUser, created_by: Option<&str>) -> bool {
     !own_properties_only(&user.role) || created_by == Some(user.id.as_str())
 }
@@ -1127,7 +1141,6 @@ fn transition_deny(user: &AuthUser, s: &str, action: &str) -> Option<String> {
         "unpublish" => (s != "published").then(|| "Sản phẩm chưa công bố".into()),
         "archive" if s == "archived" => r("Sản phẩm đã lưu trữ"),
         "archive" => (!(if s == "published" { publish } else { manage || publish })).then(|| "Không có quyền lưu trữ sản phẩm này".into()),
-        "delete" => (!has_permission(&user.role, "property.delete")).then(|| "Không có quyền xoá sản phẩm".into()),
         "restore" if !publish => r("Không có quyền khôi phục"),
         "restore" => (s != "archived").then(|| "Sản phẩm chưa bị lưu trữ".into()),
         _ => r("Thao tác không hợp lệ"),
@@ -1173,10 +1186,13 @@ pub async fn transition(c: &mut Ctx, id: &str, action: &str) -> ApiResult<Respon
     json_ok(&to_admin(&load_row(c, id).await?))
 }
 
-/// Xoá hẳn một sản phẩm (DELETE /admin/properties/:id): chỉ ADMIN/SUPER_ADMIN (quyền property.delete).
+/// Xoá hẳn một sản phẩm (DELETE /admin/properties/:id): quản trị xoá mọi tin, người đăng xoá tin của mình (delete_deny).
 pub async fn delete(c: &mut Ctx, id: &str) -> ApiResult<Response> {
-    let u = c.require("property.delete")?;
+    let u = c.require("project.read")?;
     let row = load_scoped(c, &u, id).await?;
+    if let Some(d) = delete_deny(&u, row.os("created_by").as_deref()) {
+        return forbidden(d);
+    }
     delete_rows(c, &u, &[&row], "manual").await?;
     json_ok(&json!({ "ok": true, "code": row.s("code") }))
 }
@@ -1278,6 +1294,8 @@ pub async fn bulk(c: &mut Ctx, project_id: &str) -> ApiResult<Response> {
             } else {
                 deny_reason(&u, Some(&r.s("status")), &["sale_status".into()])
             }
+        } else if action == "delete" {
+            delete_deny(&u, r.os("created_by").as_deref())
         } else {
             transition_deny(&u, &r.s("status"), action)
         };

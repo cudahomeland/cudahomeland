@@ -562,6 +562,8 @@ export interface AdminProperty extends PropertySummary {
   hasFootprint: boolean;
   publishedAt: string | null;
   updatedAt: string;
+  /** Người đăng tin (id) – người đăng được xoá tin của mình */
+  createdBy?: string | null;
 }
 
 export interface AdminPropertyDetail extends AdminProperty {

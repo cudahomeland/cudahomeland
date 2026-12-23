@@ -6,7 +6,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AdminProject, AdminPropertyDetail, GeoJsonGeometry, PropertyMedia } from '@/shared/types';
 import { api, formatBytes, STATUS_LABEL, upload, VISIBILITY_LABEL } from '@/lib/api';
 import { HISTORY_FIELD_LABEL, historyValue, SaleBadge } from '@/lib/property';
-import { useCan } from '../../auth-context';
+import { useAuth, useCan } from '../../auth-context';
 import PropertyEditor, { EditorPerms } from '../PropertyEditor';
 
 const API = process.env.NEXT_PUBLIC_API_URL || '/api/v1';
@@ -18,7 +18,8 @@ export default function PropertyPage() {
   const canManage = useCan('property.manage');
   const canStatus = useCan('property.status');
   const canPublish = useCan('property.publish');
-  const canDelete = useCan('property.delete');
+  const me = useAuth();
+  const canDeleteAll = useCan('property.delete');
   const router = useRouter();
   const [p, setP] = useState<AdminPropertyDetail | null>(null);
   const [project, setProject] = useState<AdminProject | null>(null);
@@ -108,7 +109,7 @@ export default function PropertyPage() {
           <button className="btn small danger" onClick={() => action('archive', 'Đã lưu trữ', `Lưu trữ ${p.code}? Sản phẩm sẽ bị ẩn (có thể khôi phục).`)}>Lưu trữ</button>
         )}
         {archived && canPublish && <button className="btn small" onClick={() => action('restore', 'Đã khôi phục về Nháp')}>Khôi phục</button>}
-        {canDelete && <button className="btn small danger" onClick={removeProperty}>Xoá</button>}
+        {(canDeleteAll || (canManage && p.createdBy === me.id)) && <button className="btn small danger" onClick={removeProperty}>Xoá</button>}
         {published && p.visibility === 'public' && <a className="btn small ghost" href={`/properties/${p.id}`} target="_blank" rel="noreferrer">Xem trang công khai ↗</a>}
         {published && p.visibility !== 'public' && <span className="muted">Đã công bố nhưng không hiện công khai vì chế độ hiển thị là “{VISIBILITY_LABEL[p.visibility]}”.</span>}
       </section>
