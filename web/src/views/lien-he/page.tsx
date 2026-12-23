@@ -6,7 +6,7 @@ import type { ContactInfo } from '@/shared/types';
 import { NewsTop } from '@/components/News';
 import { SiteFooter } from '@/components/SiteFooter';
 import { SocialLinksBar, useSiteSettings } from '@/components/Social';
-import { callOrCopy, phoneDigits, phoneShown } from '@/components/AgentContact';
+import { callOrCopy, phoneDigits, phoneShown, zaloHref } from '@/components/AgentContact';
 import { mapsEmbedSrc } from '@/lib/maps';
 
 const API = process.env.NEXT_PUBLIC_API_URL || '/api/v1';
@@ -17,9 +17,6 @@ const EMPTY: Form = { fullName: '', phone: '', email: '', projectId: '', message
 export default function ContactPage() {
   return <Suspense fallback={null}><Contact /></Suspense>;
 }
-
-/** Zalo: số điện thoại → https://zalo.me/<số>; đường dẫn zalo.me giữ nguyên. */
-const zaloHref = (z: string) => (/^https:\/\//.test(z) ? z : `https://zalo.me/${phoneDigits(z).replace(/^\+84/, '0')}`);
 
 /** Trang Liên hệ: thông tin công ty (Quản trị → Cài đặt) + mẫu để lại thông tin nhận tư vấn. */
 function Contact() {

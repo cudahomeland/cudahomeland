@@ -12,6 +12,9 @@ export const phoneShown = (raw: string) => {
   return /^0\d{9}$/.test(d) ? d.replace(/^(\d{4})(\d{3})(\d{3})$/, '$1 $2 $3') : raw;
 };
 
+/** Zalo: số điện thoại → https://zalo.me/<số>; đường dẫn zalo.me giữ nguyên. */
+export const zaloHref = (z: string) => (/^https:\/\//.test(z) ? z : `https://zalo.me/${phoneDigits(z).replace(/^\+84/, '0')}`);
+
 /**
  * Bấm số điện thoại: điện thoại thì gọi luôn (tel:); máy tính không có ứng dụng gọi → không mở hộp chọn ứng dụng
  * của Windows mà sao chép số và báo lại.

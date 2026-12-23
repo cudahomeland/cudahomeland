@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react';
 import { projectHref, type NewsDetail, type NewsSummary, type Page } from '@/shared/types';
 import { NewsCard, NewsMini, NewsTop, recordNewsView } from '@/components/News';
 import { SiteFooter } from '@/components/SiteFooter';
+import { ConsultCard } from '@/components/ConsultCard';
 import { SocialLinksBar, useSocialLinks } from '@/components/Social';
 import { fmtNewsDate, headingsOf, Markdown } from '@/lib/markdown';
 import { fmtViews } from '@/lib/property';
@@ -22,7 +23,7 @@ function dropCap(content: string): boolean {
   return first.length >= 160 && !/^(#|[-*+]\s|\d+[.)]\s|>|!\[|\[|https?:\/\/)/.test(first);
 }
 
-/** Trang đọc một bài tin tức: khối tiêu đề trên ảnh bìa, bài viết + cột bên (chia sẻ, dự án, tin mới), tin liên quan. */
+/** Trang đọc một bài tin tức: khối tiêu đề trên ảnh bìa, bài viết + cột bên (nhận tư vấn, dự án, tin mới), tin liên quan. */
 export default function NewsArticlePage() {
   const { slug } = useParams<{ slug: string }>();
   const [n, setN] = useState<NewsDetail | null>(null);
@@ -132,10 +133,7 @@ export default function NewsArticlePage() {
         </article>
 
         <aside className="art-side">
-          <section className="art-card">
-            <h3>Chia sẻ</h3>
-            <ShareButtons title={n.title} />
-          </section>
+          <ConsultCard projects={n.projects} articleTitle={n.title} />
 
           {n.projects.map((p) => (
             <section key={p.id} className="art-card art-project">
