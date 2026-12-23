@@ -838,8 +838,8 @@ td .file-badge { width: 38px; height: 44px; font-size: 10px; }
 .art-foot-tags, .art-foot-share { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 14px; }
 .art-foot-tags .news-tag { text-decoration: none; }
 
-/* Cột bên cuộn theo bài như nội dung bình thường (không đứng yên) */
-.art-side { display: flex; flex-direction: column; gap: 16px; }
+/* Cả cột bên trôi theo khi đọc tin (đứng trong màn hình), gần hết bài mới cuộn lên cùng bài */
+.art-side { position: sticky; top: 16px; display: flex; flex-direction: column; gap: 16px; }
 .art-consult { border: 2px solid var(--accent-line); box-shadow: 0 10px 28px rgba(35, 136, 63, .14); }
 .art-consult h3 { color: var(--accent-darker); }
 .consult-actions { display: grid; grid-template-columns: 1fr; gap: 8px; }
@@ -888,7 +888,7 @@ td .file-badge { width: 38px; height: 44px; font-size: 10px; }
   .art-hero-inner.with-cover { grid-template-columns: 1fr; }
   .art-hero-img { transform: none; max-width: 720px; }
   .art-layout { grid-template-columns: 1fr; }
-  .art-side { display: grid; grid-template-columns: 1fr 1fr; align-items: start; }
+  .art-side { position: static; display: grid; grid-template-columns: 1fr 1fr; align-items: start; }
   .consult-actions { grid-template-columns: 1fr 1fr; }
   .art-related .news-grid-list { grid-template-columns: 1fr 1fr; }
 }

@@ -29,12 +29,13 @@ test('máy tính: ô Nhận tư vấn ở đầu cột; gửi SĐT → vào mụ
   // Chia sẻ vẫn còn ở cuối bài
   await expect(page.locator('.art-foot-share').getByRole('button', { name: /Facebook/ })).toBeVisible();
 
-  // cuộn sâu: cột bên cuộn như cũ, ô không còn đứng yên riêng ở đầu màn hình
-  expect(await page.locator('.art-side').evaluate((el) => getComputedStyle(el).position)).toBe('static');
+  // cột bên trôi theo khi đọc (cả cột, như trước), tới cuối bài mới cuộn lên cùng
+  expect(await page.locator('.art-side').evaluate((el) => getComputedStyle(el).position)).toBe('sticky');
   expect(await card.evaluate((el) => getComputedStyle(el).position)).toBe('static');
-  const top0 = (await card.boundingBox())!.y;
   await page.mouse.wheel(0, 1500);
-  await expect.poll(async () => (await card.boundingBox())!.y).toBeLessThan(top0 - 1000);
+  await expect.poll(async () => Math.round((await page.locator('.art-side').boundingBox())!.y)).toBe(16);
+  await page.locator('.art-related, .art-back').first().scrollIntoViewIfNeeded();
+  await expect.poll(async () => (await page.locator('.art-side').boundingBox())!.y).toBeLessThan(0);
   await card.scrollIntoViewIfNeeded();
 
   // gửi thiếu → báo lỗi; đủ → cảm ơn
