@@ -64,6 +64,9 @@ test('máy tính: chọn tòa trên danh sách → tầng → căn; bảng hàng
   await page.goto('/cao-tang');
   await expect(page.getByRole('heading', { name: 'Căn hộ cao tầng' })).toBeVisible();
   await expect(page.locator('.topbar a[aria-current="page"]')).toHaveText('Cao tầng');
+  await expect(page.locator('.hr-label').first()).toBeVisible();
+  await page.waitForTimeout(2500);
+  await page.screenshot({ path: 'test-results/highrise-overview.png' });
   await page.locator('.hr-bcard', { hasText: `Tòa ${codes[1]}` }).click();
   await expect(page.locator('.hr-bname')).toBeVisible();
   // tầng mặc định = tầng cao nhất còn căn mở bán; có ảnh mặt bằng + danh sách căn

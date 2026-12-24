@@ -1,7 +1,8 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import maplibregl, { type GeoJSONSource, type Map as MlMap, type Marker } from 'maplibre-gl';
+import maplibregl, { type GeoJSONSource, type Map as MlMap } from 'maplibre-gl';
+import { HighriseLayer, siteFeatures } from '@/lib/highrise3d';
 import type { HighriseBuilding, HighriseBuildingDetail, HighriseImage, HighriseUnit } from '@/shared/types';
 import { bedroomsOf, floorPlansFor, layoutsFor, SALE_STATUS_LABEL } from '@/shared/types';
 import { baseStyle, applyBasemap, type Basemap } from '@/lib/imagery';
@@ -160,62 +161,54 @@ function HighriseMap({ buildings, sel, floor, basemap, onSelect }: {
   const [map, setMap] = useState<MlMap | null>(null);
   const onSelectRef = useRef(onSelect);
   onSelectRef.current = onSelect;
-  const markers = useRef<Marker[]>([]);
+
+  const layer = useRef<HighriseLayer | null>(null);
 
   useEffect(() => {
     if (!ref.current) return;
     const m = new maplibregl.Map({
       container: ref.current, style: baseStyle('satellite'), center: [105.78, 20.95], zoom: 14, pitch: 55, bearing: -20, maxPitch: 75,
-      attributionControl: { compact: true },
+      attributionControl: { compact: true }, canvasContextAttributes: { antialias: true },
     });
     m.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'top-right');
     m.on('load', () => {
+      // Lô đất quanh tòa: nền đường nội bộ, thảm cỏ, vỉa hè sát chân tòa
+      m.addSource('hr-site', { type: 'geojson', data: EMPTY as never });
+      m.addLayer({ id: 'hr-site', type: 'fill', source: 'hr-site', paint: {
+        'fill-color': ['match', ['get', 'kind'], 'pave', '#3d434b', 'lawn', '#4f8f3a', '#d9d3c7'], 'fill-opacity': 0.95,
+      } });
+      // Khối vô hình chỉ để bấm / rê chuột chọn tòa (hình 3D do lớp three.js vẽ)
       m.addSource('hr-all', { type: 'geojson', data: EMPTY as never, promoteId: 'id' });
-      m.addSource('hr-sel', { type: 'geojson', data: EMPTY as never });
-      m.addLayer({ id: 'hr-all', type: 'fill-extrusion', source: 'hr-all', paint: {
-        'fill-extrusion-color': ['case', ['boolean', ['feature-state', 'hover'], false], '#fde68a', ['>', ['get', 'avail'], 0], '#f1f5f9', '#cbd5e1'],
-        'fill-extrusion-height': ['get', 'h'], 'fill-extrusion-opacity': 0.92, 'fill-extrusion-vertical-gradient': true,
-      } });
-      m.addLayer({ id: 'hr-sel-solid', type: 'fill-extrusion', source: 'hr-sel', filter: ['!=', ['get', 'part'], 'above'], paint: {
-        'fill-extrusion-color': ['match', ['get', 'part'], 'slice', '#f0a530', '#86c79a'],
-        'fill-extrusion-base': ['get', 'base'], 'fill-extrusion-height': ['get', 'top'], 'fill-extrusion-opacity': 0.95,
-      } });
-      m.addLayer({ id: 'hr-sel-above', type: 'fill-extrusion', source: 'hr-sel', filter: ['==', ['get', 'part'], 'above'], paint: {
-        'fill-extrusion-color': '#e2e8f0', 'fill-extrusion-base': ['get', 'base'], 'fill-extrusion-height': ['get', 'top'], 'fill-extrusion-opacity': 0.35,
-      } });
-      let hovered: string | number | undefined;
-      m.on('mousemove', 'hr-all', (e) => {
-        const f = e.features?.[0];
-        if (hovered !== undefined) m.setFeatureState({ source: 'hr-all', id: hovered }, { hover: false });
-        hovered = f?.id;
-        if (hovered !== undefined) m.setFeatureState({ source: 'hr-all', id: hovered }, { hover: true });
-        m.getCanvas().style.cursor = 'pointer';
-      });
-      m.on('mouseleave', 'hr-all', () => {
-        if (hovered !== undefined) m.setFeatureState({ source: 'hr-all', id: hovered }, { hover: false });
-        hovered = undefined;
-        m.getCanvas().style.cursor = '';
-      });
+      m.addLayer({ id: 'hr-all', type: 'fill-extrusion', source: 'hr-all', paint: { 'fill-extrusion-height': ['get', 'h'], 'fill-extrusion-opacity': 0 } });
+      const l = new HighriseLayer();
+      m.addLayer(l);
+      layer.current = l;
+      m.on('mousemove', 'hr-all', (e) => { l.setHover(String(e.features?.[0]?.properties?.id ?? '') || null); m.getCanvas().style.cursor = 'pointer'; });
+      m.on('mouseleave', 'hr-all', () => { l.setHover(null); m.getCanvas().style.cursor = ''; });
       m.on('click', 'hr-all', (e) => { const id = e.features?.[0]?.properties?.id; if (id) onSelectRef.current(String(id)); });
       setMap(m);
     });
-    return () => { markers.current.forEach((k) => k.remove()); m.remove(); setMap(null); };
+    return () => { layer.current = null; m.remove(); setMap(null); };
   }, []);
 
   useEffect(() => { if (map) applyBasemap(map, basemap); }, [map, basemap]);
 
-  // Khối nhà + nhãn cụm tòa
+  // Khối nhà 3D, lô đất, nhãn cụm tòa (nhãn đặt trên đỉnh tòa, do lớp 3D tính vị trí mỗi khung hình)
   const fitted = useRef(false);
+  const labelsRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!map) return;
     const withShape = buildings.filter((b) => b.footprint);
     (map.getSource('hr-all') as GeoJSONSource).setData({
       type: 'FeatureCollection',
-      features: withShape.filter((b) => b.id !== sel?.id).map((b) => ({ type: 'Feature', id: b.id, properties: { id: b.id, h: heightOf(b), avail: b.availableCount }, geometry: b.footprint as never })),
+      features: withShape.map((b) => ({ type: 'Feature', id: b.id, properties: { id: b.id, h: heightOf(b) + 4 }, geometry: b.footprint as never })),
     } as never);
+    (map.getSource('hr-site') as GeoJSONSource).setData(siteFeatures(withShape) as never);
+    layer.current?.update(withShape, sel?.id ?? null, floor);
 
-    markers.current.forEach((k) => k.remove());
-    markers.current = [];
+    const box = labelsRef.current!;
+    box.replaceChildren();
+    const labels: { el: HTMLElement; lngLat: [number, number]; z: number }[] = [];
     const groups = new Map<string, HighriseBuilding[]>();
     for (const b of withShape) {
       const k = b.block || b.id;
@@ -243,36 +236,18 @@ function HighriseMap({ buildings, sel, floor, basemap, onSelect }: {
         chips.appendChild(btn);
       }
       el.appendChild(chips);
-      const top = Math.max(...list.map(heightOf));
-      markers.current.push(new maplibregl.Marker({ element: el, anchor: 'bottom', offset: [0, -8] }).setLngLat(c).addTo(map));
-      el.dataset.h = String(top);
+      box.appendChild(el);
+      labels.push({ el, lngLat: c, z: Math.max(...list.map(heightOf)) + 8 });
     }
+    layer.current?.setLabels(labels);
 
     if (!fitted.current && withShape.length && !sel) {
       const boxes = withShape.map((b) => geometryBBox(b.footprint)!);
       map.fitBounds([[Math.min(...boxes.map((x) => x[0])), Math.min(...boxes.map((x) => x[1]))], [Math.max(...boxes.map((x) => x[2])), Math.max(...boxes.map((x) => x[3]))]],
-        { padding: { top: 80, bottom: 80, left: window.innerWidth > 900 ? 420 : 40, right: 60 }, maxZoom: 17, pitch: 55, bearing: -20, duration: 0 });
+        { padding: { top: 140, bottom: 80, left: window.innerWidth > 900 ? 420 : 40, right: 60 }, maxZoom: 17.5, pitch: 55, bearing: -20, duration: 0 });
       fitted.current = true;
     }
-  }, [map, buildings, sel]);
-
-  // Tòa đang chọn: tách thành phần dưới, lát tầng đang xem (cam), phần trên (trong suốt)
-  useEffect(() => {
-    if (!map) return;
-    const src = map.getSource('hr-sel') as GeoJSONSource;
-    if (!sel?.footprint) { src.setData(EMPTY as never); return; }
-    const fh = sel.floorHeight;
-    const total = heightOf(sel);
-    const g = sel.footprint as never;
-    const feats = floor
-      ? [
-        { part: 'below', base: 0, top: (floor - 1) * fh },
-        { part: 'slice', base: (floor - 1) * fh, top: floor * fh },
-        { part: 'above', base: floor * fh, top: total },
-      ].filter((p) => p.top > p.base)
-      : [{ part: 'below', base: 0, top: total }];
-    src.setData({ type: 'FeatureCollection', features: feats.map((p) => ({ type: 'Feature', properties: p, geometry: g })) } as never);
-  }, [map, sel, floor]);
+  }, [map, buildings, sel, floor]);
 
   // Bay tới tòa khi chọn
   useEffect(() => {
@@ -285,7 +260,12 @@ function HighriseMap({ buildings, sel, floor, basemap, onSelect }: {
     });
   }, [map, sel?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  return <div ref={ref} className="hr-map" />;
+  return (
+    <>
+      <div ref={ref} className="hr-map" />
+      <div ref={labelsRef} className="hr-labels" />
+    </>
+  );
 }
 
 // ---------------------------------------------------------------- Danh sách tòa
