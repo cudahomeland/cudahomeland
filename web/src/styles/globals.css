@@ -1250,7 +1250,7 @@ a.ct-item:hover { border-color: var(--accent); transform: translateY(-1px); tran
 .hr-unit-main b i { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
 .hr-unit-main small { font-size: 12px; color: var(--muted); }
 .hr-unit-price { font-weight: 800; color: var(--accent); white-space: nowrap; font-size: 14px; }
-.hr-unit-panel { position: absolute; z-index: 7; top: 12px; right: 60px; bottom: 76px; width: 400px; display: flex; flex-direction: column; background: #fff; border-radius: 14px; box-shadow: 0 10px 30px rgba(15,23,42,.3); overflow: hidden; }
+.hr-unit-panel { position: absolute; z-index: 7; top: 12px; right: 154px; bottom: 76px; width: 400px; display: flex; flex-direction: column; background: #fff; border-radius: 14px; box-shadow: 0 10px 30px rgba(15,23,42,.3); overflow: hidden; }
 .hr-unit-panel > header { display: flex; justify-content: space-between; gap: 10px; padding: 14px 16px 10px; background: linear-gradient(135deg, var(--accent-darker), var(--accent)); color: #fff; }
 .hr-unit-panel h2 { margin: 0; font-size: 20px; }
 .hr-unit-panel h2 small { font-size: 13px; font-weight: 600; background: rgba(255,255,255,.2); padding: 2px 8px; border-radius: 6px; margin-left: 4px; }
@@ -1297,7 +1297,10 @@ a.ct-item:hover { border-color: var(--accent); transform: translateY(-1px); tran
 .hr-viewer img { display: block; max-width: 96vw; max-height: calc(96vh - 36px); background: #fff; border-radius: 8px; }
 .hr-viewer p { margin: 6px 0 0; color: #fff; text-align: center; font-size: 14px; }
 .hr-viewer .muted { color: #cbd5e1; }
+/* Cao tầng: vòng điều hướng giống trang chủ */
+.hr-main .navdial { z-index: 5; }
 @media (max-width: 900px) {
+  .hr-main .navdial { top: 62px; bottom: auto; left: 10px; right: auto; transform: scale(.62); transform-origin: top left; }
   .hr-panel { top: auto; left: 0; right: 0; bottom: 0; width: auto; max-height: 52%; border-radius: 14px 14px 0 0; }
   .hr-panel.closed { max-height: none; }
   .hr-panel-toggle { display: block; }

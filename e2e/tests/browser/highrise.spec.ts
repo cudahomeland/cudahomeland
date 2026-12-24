@@ -29,11 +29,13 @@ async function demo(page: Page) {
   const admin = await login(f.users.admin.email, API_URL);
   const blk = uniq('B9 HH');
   const ids: string[] = [];
+  // mỗi lần chạy đặt cụm tòa ở vị trí riêng: các tòa thử của bài khác không chồng lên nhau
+  const ox = Math.random() * 0.03; const oy = Math.random() * 0.02;
   const codes: string[] = [];
   for (const [i, s] of ['A', 'B'].entries()) {
     const code = `${blk.replace(/^B9 /, '')}${s}`;
     const b = await ok(admin.post(`${P}/admin/highrise`, { data: { projectId: f.projects.pub, code, name: `Tòa ${code}`, block: blk, floors: 25, podiumFloors: 3 } }), 201);
-    await ok(admin.patch(`${P}/admin/highrise/${b.id}`, { data: { footprint: ring(105.829 + i * 0.0009, 21.0245) } }));
+    await ok(admin.patch(`${P}/admin/highrise/${b.id}`, { data: { footprint: ring(105.829 + ox + i * 0.0009, 21.0245 + oy) } }));
     const rows = [];
     const types = ['3N2VS', '2N2VS', '1N1VS', '2N2VS', '3N2VS', '2N1VS'];
     const st = ['Đang mở bán', 'Đã bán', 'Đang mở bán', 'Đã giữ chỗ', 'Đang mở bán', 'Đã đặt cọc'];
@@ -49,7 +51,7 @@ async function demo(page: Page) {
     const png = await planPng(page, `MẶT BẰNG TẦNG 4–25 · TÒA ${code}`);
     const mb = await ok(admin.post(`${P}/admin/highrise/${b.id}/images`, { multipart: { kind: 'floor', title: 'Mặt bằng tầng 4–25', floorFrom: '4', floorTo: '25', file: { name: 'mb.png', mimeType: 'image/png', buffer: png } } }), 201);
     // đặt ảnh trùng ranh tòa → mặt sàn tầng cắt trong khối 3D phủ ảnh mặt bằng
-    await ok(admin.patch(`${P}/admin/highrise-images/${mb.id}`, { data: { placement: { lng: 105.829 + i * 0.0009 + 0.00025, lat: 21.0245 + 0.000125, width: 58, rotation: 0 } } }));
+    await ok(admin.patch(`${P}/admin/highrise-images/${mb.id}`, { data: { placement: { lng: 105.829 + ox + i * 0.0009 + 0.00025, lat: 21.0245 + oy + 0.000125, width: 58, rotation: 0 } } }));
     await ok(admin.post(`${P}/admin/highrise/${b.id}/images`, { multipart: { kind: 'layout', title: 'Layout căn 3N2VS', axes: '01, 05', file: { name: 'l.png', mimeType: 'image/png', buffer: await planPng(page, 'LAYOUT 3N2VS') } } }), 201);
     await ok(admin.patch(`${P}/admin/highrise/${b.id}`, { data: { status: 'published' } }));
     ids.push(b.id);
@@ -116,20 +118,22 @@ test('máy tính: chọn tòa trên danh sách → tầng → căn; bảng hàng
 });
 
 test('bấm thẳng vào tầng trên khối 3D để xem tầng đó', async ({ page }) => {
+  test.setTimeout(150_000);
   const { ids } = await demo(page);
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(`/cao-tang?toa=${ids[0]}&tang=20`);
   await expect(page.getByLabel('Chọn tầng')).toHaveValue('20');
   await expect.poll(() => page.evaluate(() => !!document.querySelector<HTMLElement>('.hr-label')?.style.transform), { timeout: 30000 }).toBe(true);
-  await page.waitForTimeout(2500);
+  await page.waitForTimeout(1500);
+  await expect(page.locator('.hr-map[data-idle]')).toBeAttached({ timeout: 30000 });
   // dò từ nhãn tòa xuống chân tòa tới khi nhãn nổi báo Tầng 1
-  const lb = (await page.locator('.hr-label').first().boundingBox())!;
   const tip = page.locator('.hr-floor-tip');
   let low: { x: number; y: number } | null = null;
-  for (let x = lb.x - 240; x < lb.x + 240 && !low; x += 40) {
-    for (let y = lb.y + 60; y < 880 && !low; y += 10) {
+  // mỗi cột dò từ dưới lên: điểm đầu tiên trúng tòa là tầng thấp nhất của cột đó
+  for (let x = 420; x < 1400 && !low; x += 40) {
+    for (let y = 860; y > 80; y -= 8) {
       await page.mouse.move(x, y);
-      if (await tip.isVisible() && /^Tầng 1 /.test(await tip.innerText())) low = { x, y };
+      if (await tip.isVisible()) { const tt = await tip.innerText(); if (/^Tầng 1 /.test(tt)) low = { x, y }; break; }
     }
   }
   expect(low).not.toBeNull();
@@ -138,6 +142,35 @@ test('bấm thẳng vào tầng trên khối 3D để xem tầng đó', async ({
   await page.mouse.click(low!.x, low!.y);
   await expect(page.getByLabel('Chọn tầng')).toHaveValue('1');
   await expect(page).toHaveURL(/tang=1(&|$)/);
+});
+
+test('nút bản đồ giống trang chủ: +/−, định vị, vòng hướng 2D/3D, tự xoay 360°', async ({ page }) => {
+  const { ids } = await demo(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`/cao-tang?toa=${ids[0]}`);
+  await expect(page.locator('.hr-map[data-idle]')).toBeAttached({ timeout: 30000 });
+  await page.waitForTimeout(1500);
+  await expect(page.locator('.hr-map[data-idle]')).toBeAttached({ timeout: 30000 });
+  await expect(page.locator('.maplibregl-ctrl-zoom-in')).toBeVisible();
+  await expect(page.locator('.maplibregl-ctrl-geolocate')).toBeVisible();
+  const dial = page.getByRole('group', { name: 'Điều hướng bản đồ' });
+  await expect(dial).toBeVisible();
+  await expect(dial.getByRole('button', { name: 'Chuyển sang 2D' })).toBeVisible();
+  await dial.getByRole('button', { name: 'Chuyển sang 2D' }).click();
+  await expect(dial.getByRole('button', { name: 'Chuyển sang 3D' })).toBeVisible();
+  await dial.getByRole('button', { name: 'Chuyển sang 3D' }).click();
+  await expect(dial.getByRole('button', { name: 'Chuyển sang 2D' })).toBeVisible();
+  const ring = dial.locator('.navdial-ring');
+  await dial.getByRole('button', { name: 'Nhìn về hướng Đông' }).click();
+  await expect.poll(() => ring.getAttribute('style')).toContain('rotate(-90deg)');
+  const pano = dial.locator('.navdial-pano');
+  await pano.click();
+  await expect(pano).toHaveAttribute('aria-pressed', 'true');
+  const s1 = await ring.getAttribute('style');
+  await page.waitForTimeout(800);
+  expect(await ring.getAttribute('style')).not.toBe(s1);
+  await pano.click();
+  await expect(pano).toHaveAttribute('aria-pressed', 'false');
 });
 
 test('điện thoại: bảng dưới đáy, chọn căn mở bảng chi tiết', async ({ browser }) => {

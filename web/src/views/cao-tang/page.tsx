@@ -10,6 +10,7 @@ import { geometryBBox } from '@/lib/property';
 import { axesOf, floorName, fmtM2, fmtUnitPrice, UNIT_STATUS_COLOR } from '@/lib/highrise';
 import { SocialLinksBar } from '@/components/Social';
 import { ConsultCard } from '@/components/ConsultCard';
+import NavDial from '@/components/NavDial';
 
 const API = process.env.NEXT_PUBLIC_API_URL || '/api/v1';
 const EMPTY = { type: 'FeatureCollection', features: [] } as const;
@@ -173,6 +174,8 @@ function HighriseMap({ buildings, sel, floor, plan, basemap, onSelect, onFloor, 
   const floorTipRef = useRef(floorTip);
   floorTipRef.current = floorTip;
   const tipRef = useRef<HTMLDivElement>(null);
+  const [bearing, setBearing] = useState(-20);
+  const [mode, setMode] = useState<'2d' | '3d' | '360'>('3d');
   const ref = useRef<HTMLDivElement>(null);
   const [map, setMap] = useState<MlMap | null>(null);
   const onSelectRef = useRef(onSelect);
@@ -186,7 +189,17 @@ function HighriseMap({ buildings, sel, floor, plan, basemap, onSelect, onFloor, 
       container: ref.current, style: baseStyle('satellite'), center: [105.78, 20.95], zoom: 14, pitch: 55, bearing: -20, maxPitch: 75,
       attributionControl: { compact: true }, canvasContextAttributes: { antialias: true },
     });
-    m.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'top-right');
+    // Giống trang chủ: phóng to/thu nhỏ, nút định vị; hướng + 2D/3D do vòng điều hướng góc phải dưới
+    m.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
+    m.addControl(new maplibregl.GeolocateControl({}), 'top-right');
+    // Bản đồ đứng yên (không bay/xoay) → data-idle, dùng cho kiểm thử tự động
+    m.on('movestart', () => { delete ref.current?.dataset.idle; });
+    m.on('idle', () => { if (ref.current) ref.current.dataset.idle = '1'; });
+    const syncBearing = () => setBearing(m.getBearing());
+    m.on('rotate', syncBearing);
+    m.on('pitchend', () => setMode((x) => (x === '360' ? x : m.getPitch() < 5 ? '2d' : '3d')));
+    // Người dùng kéo / cuộn / chạm → dừng tự xoay
+    for (const ev of ['dragstart', 'wheel', 'touchstart'] as const) m.on(ev, () => setMode((x) => (x === '360' ? '3d' : x)));
     m.on('load', () => {
       // Lô đất quanh tòa: nền đường nội bộ, thảm cỏ, vỉa hè sát chân tòa
       m.addSource('hr-site', { type: 'geojson', data: EMPTY as never });
@@ -292,9 +305,38 @@ function HighriseMap({ buildings, sel, floor, plan, basemap, onSelect, onFloor, 
     });
   }, [map, sel?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // 360°: tự xoay quanh tòa đang xem (hoặc tâm bản đồ)
+  useEffect(() => {
+    if (!map || mode !== '360') return;
+    if (map.getPitch() < 30) map.easeTo({ pitch: 60, duration: 500 });
+    let raf = 0; let last = performance.now();
+    const tick = (t: number) => {
+      const dt = Math.min(64, t - last); last = t;
+      if (!map.isEasing()) map.setBearing(map.getBearing() + dt * 0.012);
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [map, mode]);
+
+  const faceDirection = (deg: number) => {
+    if (!map) return;
+    setMode((x) => (x === '360' ? '3d' : x));
+    const cur = map.getBearing();
+    map.easeTo({ bearing: cur + ((((deg - cur) % 360) + 540) % 360) - 180, duration: 700 });
+  };
+  const switchMode = (m: '2d' | '3d' | '360') => {
+    setMode(m);
+    if (!map) return;
+    if (m === '2d') map.easeTo({ pitch: 0, duration: 600 });
+    else if (m === '3d') map.easeTo({ pitch: 60, duration: 600 });
+  };
+
   return (
     <>
       <div ref={ref} className="hr-map" />
+      <NavDial bearing={bearing} mode={mode} onFace={faceDirection} onMode={switchMode}
+        modeTitle="Đang xem 2D – bấm để xem khối nhà 3D" panoTitle={mode === '360' ? 'Dừng tự xoay' : 'Tự xoay 360° quanh tòa'} />
       <div ref={labelsRef} className="hr-labels" />
       <div ref={tipRef} className="hr-floor-tip" hidden />
     </>
