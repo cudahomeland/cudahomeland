@@ -111,11 +111,19 @@ test('ảnh mặt bằng / layout: tải, sửa tầng, ảnh nháp không công
   expect(lay.axes).toEqual(['01', '05A']);
   await ok(admin.patch(`${P}/admin/highrise-images/${plan.id}`, { data: { floorFrom: '20', floorTo: '3' } }), 400);
   expect(await ok(admin.patch(`${P}/admin/highrise-images/${plan.id}`, { data: { floorFrom: '3', floorTo: '17' } }))).toMatchObject({ floorTo: 17 });
+  // vị trí ảnh trên bản đồ (vẽ ranh theo ảnh, phủ mặt bằng lên sàn 3D)
+  expect(plan.placement).toBeNull();
+  await ok(admin.patch(`${P}/admin/highrise-images/${plan.id}`, { data: { placement: { lng: 105.83, lat: 21.025, width: 0.2, rotation: 0 } } }), 400);
+  await ok(admin.patch(`${P}/admin/highrise-images/${plan.id}`, { data: { placement: { lng: 105.83 } } }), 400);
+  const placed = await ok(admin.patch(`${P}/admin/highrise-images/${plan.id}`, { data: { placement: { lng: 105.8302, lat: 21.02515, width: 58.456, rotation: -12 } } }));
+  expect(placed.placement).toEqual({ lng: 105.8302, lat: 21.02515, width: 58.46, rotation: 348 });
 
   const guest = await anon();
   expect((await guest.get(`${P}/highrise-images/${plan.id}`)).status()).toBe(404);
   expect((await admin.get(`${P}/highrise-images/${plan.id}?size=thumb`)).status()).toBe(200);
   await ok(admin.patch(`${P}/admin/highrise/${id}`, { data: { status: 'published' } }));
+  const pd = await ok(guest.get(`${P}/highrise/buildings/${id}`));
+  expect(pd.images.find((i: { id: string }) => i.id === plan.id).placement.width).toBe(58.46);
   const img = await guest.get(`${P}/highrise-images/${plan.id}`);
   expect(img.status()).toBe(200);
   expect(img.headers()['cache-control']).toContain('public');

@@ -3,6 +3,24 @@
 import * as THREE from 'three';
 import { MercatorCoordinate, type CustomLayerInterface, type CustomRenderMethodInput, type Map as MlMap } from 'maplibre-gl';
 
+import type { ImagePlacement } from '@/shared/types';
+
+/** Trục ảnh trong hệ mét (x đông, y bắc): ux = chiều ngang ảnh, uy = chiều lên của ảnh; góc xoay theo chiều kim đồng hồ. */
+export function placementAxes(rotationDeg: number) {
+  const t = (rotationDeg * Math.PI) / 180;
+  return { ux: [Math.cos(t), -Math.sin(t)] as Pt, uy: [Math.sin(t), Math.cos(t)] as Pt };
+}
+
+/** 4 góc ảnh (lng/lat) theo thứ tự trái-trên, phải-trên, phải-dưới, trái-dưới (đúng thứ tự nguồn ảnh MapLibre). */
+export function placementCorners(p: ImagePlacement, aspect: number): Pt[] {
+  const L = new Local([p.lng, p.lat]);
+  const { ux, uy } = placementAxes(p.rotation);
+  const w = p.width / 2; const h = (p.width * aspect) / 2;
+  return ([[-1, 1], [1, 1], [1, -1], [-1, -1]] as Pt[]).map(([a, b]) => L.toLngLat([ux[0] * w * a + uy[0] * h * b, ux[1] * w * a + uy[1] * h * b]));
+}
+
+export type FloorPlan = { url: string; placement: ImagePlacement; aspect: number };
+
 export type Tower = { id: string; footprint: unknown; floors: number; podiumFloors: number; floorHeight: number };
 type Pt = [number, number];
 
@@ -22,7 +40,7 @@ const signedArea = (r: Pt[]) => r.reduce((s, [x, y], i) => { const [x2, y2] = r[
 const ccw = (r: Pt[]) => (signedArea(r) < 0 ? [...r].reverse() : r);
 
 /** Đổi lng/lat ↔ mét quanh một gốc (dùng toạ độ Mercator của chính MapLibre để khớp tuyệt đối). */
-class Local {
+export class Local {
   readonly o: MercatorCoordinate;
   readonly s: number;
   constructor(lngLat: Pt) { this.o = MercatorCoordinate.fromLngLat(lngLat, 0); this.s = this.o.meterInMercatorCoordinateUnits(); }
@@ -169,6 +187,22 @@ function ghostLines(rings: Pt[][], z0: number, z1: number, fh: number) {
   return g;
 }
 
+/** Mặt sàn tầng cắt phủ ảnh mặt bằng: UV lấy theo vị trí ảnh đã đặt trong quản trị (phần ngoài ranh tòa tự bị cắt bỏ). */
+function planCap(rings: Pt[][], z: number, L: Local, p: FloorPlan) {
+  const g = cap(rings, z);
+  const [cx, cy] = L.toM([p.placement.lng, p.placement.lat]);
+  const { ux, uy } = placementAxes(p.placement.rotation);
+  const W = p.placement.width; const H = W * p.aspect;
+  const pos = g.getAttribute('position');
+  const uv: number[] = [];
+  for (let i = 0; i < pos.count; i++) {
+    const dx = pos.getX(i) - cx; const dy = pos.getY(i) - cy;
+    uv.push(0.5 + (dx * ux[0] + dy * ux[1]) / W, 0.5 + (dx * uy[0] + dy * uy[1]) / H);
+  }
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  return g;
+}
+
 const scaleAbout = (r: Pt[], c: Pt, k: number): Pt[] => r.map(([x, y]) => [c[0] + (x - c[0]) * k, c[1] + (y - c[1]) * k]);
 
 type Mats = ReturnType<typeof makeMaterials>;
@@ -189,7 +223,7 @@ function makeMaterials() {
   };
 }
 
-function buildTower(t: Tower, L: Local, m: Mats, floor: number | null, hover: boolean) {
+function buildTower(t: Tower, L: Local, m: Mats, floor: number | null, hover: boolean, plan?: { tex: THREE.Texture; p: FloorPlan; mat: THREE.Material }) {
   const grp = new THREE.Group();
   const rings = outerRings(t.footprint).map((r) => ccw(r.map((p) => L.toM(p))));
   if (!rings.length) return grp;
@@ -205,7 +239,8 @@ function buildTower(t: Tower, L: Local, m: Mats, floor: number | null, hover: bo
   if (solid > P) add(walls(rings, P * fh, solid * fh, fh), hover ? m.facadeHover : m.facade);
   if (cut) {
     add(walls(rings, (cut - 1) * fh, cut * fh, fh), m.slice);
-    add(cap(rings, cut * fh + 0.02), m.slab);
+    if (plan) add(planCap(rings, cut * fh + 0.03, L, plan.p), plan.mat);
+    else add(cap(rings, cut * fh + 0.02), m.slab);
     if (cut < N) {
       add(walls(rings, cut * fh, N * fh, fh), m.ghost);
       add(cap(rings, N * fh), m.ghost);
@@ -237,7 +272,8 @@ export class HighriseLayer implements CustomLayerInterface {
   private local: Local | null = null;
   private mats?: Mats;
   private labels: { el: HTMLElement; lngLat: Pt; z: number }[] = [];
-  private state: { towers: Tower[]; sel: string | null; floor: number | null; hover: string | null } = { towers: [], sel: null, floor: null, hover: null };
+  private state: { towers: Tower[]; sel: string | null; floor: number | null; hover: string | null; plan: FloorPlan | null } = { towers: [], sel: null, floor: null, hover: null, plan: null };
+  private planTex: { url: string; tex: THREE.Texture | null; mat: THREE.Material | null } | null = null;
 
   onAdd(map: MlMap, gl: WebGLRenderingContext | WebGL2RenderingContext) {
     this.map = map;
@@ -253,11 +289,33 @@ export class HighriseLayer implements CustomLayerInterface {
 
   onRemove() {
     this.clear();
+    this.loadPlan(null);
     if (this.mats) for (const mat of Object.values(this.mats)) { (mat as THREE.MeshLambertMaterial).map?.dispose(); mat.dispose(); }
     this.renderer?.dispose();
   }
 
-  update(towers: Tower[], sel: string | null, floor: number | null) { this.state = { ...this.state, towers, sel, floor }; this.rebuild(); }
+  update(towers: Tower[], sel: string | null, floor: number | null, plan: FloorPlan | null = null) {
+    this.state = { ...this.state, towers, sel, floor, plan };
+    this.loadPlan(plan?.url ?? null);
+    this.rebuild();
+  }
+
+  /** Tải ảnh mặt bằng làm texture (giữ ảnh đang dùng, ảnh cũ thì huỷ). */
+  private loadPlan(url: string | null) {
+    if (this.planTex?.url === url) return;
+    if (this.planTex) { this.planTex.tex?.dispose(); this.planTex.mat?.dispose(); }
+    this.planTex = url ? { url, tex: null, mat: null } : null;
+    if (!url) return;
+    const slot = this.planTex!;
+    new THREE.TextureLoader().load(url, (tex) => {
+      if (this.planTex !== slot) { tex.dispose(); return; }
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = 8;
+      slot.tex = tex;
+      slot.mat = new THREE.MeshBasicMaterial({ map: tex, transparent: false });
+      this.rebuild();
+    });
+  }
   /** Nhãn HTML neo trên đỉnh tòa: vị trí tính lại mỗi khung hình theo góc nhìn 3D. */
   setLabels(labels: { el: HTMLElement; lngLat: Pt; z: number }[]) { this.labels = labels; this.map?.triggerRepaint(); }
   setHover(id: string | null) { if (id === this.state.hover) return; this.state.hover = id; this.rebuild(); }
@@ -270,11 +328,12 @@ export class HighriseLayer implements CustomLayerInterface {
   private rebuild() {
     if (!this.mats) return;
     this.clear();
-    const { towers, sel, floor, hover } = this.state;
+    const { towers, sel, floor, hover, plan } = this.state;
+    const pt = plan && this.planTex?.tex && this.planTex.mat ? { tex: this.planTex.tex, p: plan, mat: this.planTex.mat } : undefined;
     const withShape = towers.filter((t) => outerRings(t.footprint).length);
     if (!withShape.length) { this.map?.triggerRepaint(); return; }
     if (!this.local) this.local = new Local(centerOf(outerRings(withShape[0].footprint)));
-    for (const t of withShape) this.root.add(buildTower(t, this.local, this.mats, t.id === sel ? floor : null, t.id === hover && t.id !== sel));
+    for (const t of withShape) this.root.add(buildTower(t, this.local, this.mats, t.id === sel ? floor : null, t.id === hover && t.id !== sel, t.id === sel ? pt : undefined));
     this.map?.triggerRepaint();
   }
 

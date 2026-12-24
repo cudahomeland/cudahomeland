@@ -975,7 +975,11 @@ export interface HighriseImage {
   sortOrder: number;
   url: string;
   thumbUrl: string;
+  /** Vị trí ảnh trên bản đồ (đặt trong quản trị): tâm, bề rộng (m), góc xoay theo chiều kim đồng hồ (độ) */
+  placement?: ImagePlacement | null;
 }
+
+export interface ImagePlacement { lng: number; lat: number; width: number; rotation: number }
 
 export interface HighriseBuilding {
   id: string;

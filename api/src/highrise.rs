@@ -38,7 +38,7 @@ const B_ORDER: &str = "ORDER BY p.sort_order IS NULL, p.sort_order, p.name, b.so
 
 const U_COLS: &str = "u.id, u.floor, u.axis, u.code, u.unit_type, u.area_net, u.area_gross, u.direction, u.view, u.price, u.price_public,
   u.sale_status, u.note, u.updated_at";
-const I_COLS: &str = "i.id, i.kind, i.title, i.floor_from, i.floor_to, i.axes, i.width, i.height, i.sort_order";
+const I_COLS: &str = "i.id, i.kind, i.title, i.floor_from, i.floor_to, i.axes, i.width, i.height, i.sort_order, i.placement";
 
 fn building_json(r: &Value) -> Value {
     json!({
@@ -78,6 +78,7 @@ fn image_json(r: &Value) -> Value {
         "id": r.s("id"), "kind": r.s("kind"), "title": r.os("title"), "floorFrom": r.oi("floor_from"), "floorTo": r.oi("floor_to"),
         "axes": axes, "width": r.oi("width"), "height": r.oi("height"), "sortOrder": r.i("sort_order"),
         "url": image_url(&r.s("id"), false), "thumbUrl": image_url(&r.s("id"), true),
+        "placement": r.j("placement", Value::Null),
     })
 }
 
@@ -887,6 +888,10 @@ pub async fn update_image(c: &mut Ctx, id: &str) -> ApiResult<Response> {
         sets.push("axes = ?".into());
         params.push(a.into());
     }
+    if let Some(v) = b.get("placement") {
+        sets.push("placement = ?".into());
+        params.push(parse_placement(v)?.map(|p| p.to_string()).into());
+    }
     if let Some(v) = b.get("sortOrder") {
         sets.push("sort_order = ?".into());
         params.push(v.as_i64().unwrap_or(0).clamp(0, 9999).into());
@@ -896,6 +901,27 @@ pub async fn update_image(c: &mut Ctx, id: &str) -> ApiResult<Response> {
         exec(&c.db, &format!("UPDATE hr_images SET {} WHERE id = ?", sets.join(", ")), &params).await?;
     }
     json_ok(&image_json(&load_image(c, &u, id).await?))
+}
+
+/// Vị trí ảnh trên bản đồ: tâm (lng/lat), bề rộng (m), góc xoay (độ, chiều kim đồng hồ). `null` = bỏ vị trí.
+pub fn parse_placement(v: &Value) -> ApiResult<Option<Value>> {
+    if v.is_null() {
+        return Ok(None);
+    }
+    let n = |k: &str| v.get(k).and_then(Value::as_f64).filter(|x| x.is_finite());
+    let (Some(lng), Some(lat), Some(width), Some(rot)) = (n("lng"), n("lat"), n("width"), n("rotation")) else {
+        return Err(ApiError::BadRequest("Vị trí ảnh cần lng, lat, width, rotation".into()));
+    };
+    if !(-180.0..=180.0).contains(&lng) || !(-85.0..=85.0).contains(&lat) {
+        return Err(ApiError::BadRequest("Toạ độ ảnh không hợp lệ".into()));
+    }
+    if !(1.0..=3000.0).contains(&width) {
+        return Err(ApiError::BadRequest("Bề rộng ảnh phải từ 1 đến 3000 m".into()));
+    }
+    let rot = rot.rem_euclid(360.0);
+    let r6 = |x: f64| (x * 1e7).round() / 1e7;
+    let r2 = |x: f64| (x * 100.0).round() / 100.0;
+    Ok(Some(json!({ "lng": r6(lng), "lat": r6(lat), "width": r2(width), "rotation": r2(rot) })))
 }
 
 pub async fn delete_image(c: &mut Ctx, id: &str) -> ApiResult<Response> {
@@ -919,6 +945,16 @@ pub async fn delete_image(c: &mut Ctx, id: &str) -> ApiResult<Response> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn placement() {
+        assert!(parse_placement(&Value::Null).unwrap().is_none());
+        let p = parse_placement(&json!({"lng": 105.8, "lat": 21.0, "width": 80.123, "rotation": -10.0})).unwrap().unwrap();
+        assert_eq!(p["width"], json!(80.12));
+        assert_eq!(p["rotation"], json!(350.0));
+        assert!(parse_placement(&json!({"lng": 105.8, "lat": 21.0, "width": 0.5, "rotation": 0})).is_err());
+        assert!(parse_placement(&json!({"lng": 105.8, "lat": 21.0})).is_err());
+    }
 
     #[test]
     fn axis() {

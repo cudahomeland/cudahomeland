@@ -4,7 +4,8 @@ import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import maplibregl, { type GeoJSONSource, type Map as MlMap } from 'maplibre-gl';
-import type { GeoJsonGeometry, HighriseBuilding, HighriseBuildingDetail, HighriseImage, HighriseUnit, SaleStatus } from '@/shared/types';
+import type { GeoJsonGeometry, HighriseBuilding, HighriseBuildingDetail, HighriseImage, HighriseUnit, ImagePlacement, SaleStatus } from '@/shared/types';
+import { Local, placementCorners } from '@/lib/highrise3d';
 import { SALE_STATUSES, SALE_STATUS_LABEL } from '@/shared/types';
 import { api, upload } from '@/lib/api';
 import { baseStyle } from '@/lib/imagery';
@@ -70,7 +71,7 @@ export default function AdminHighriseBuildingPage() {
       {notice && <p className="alert ok">{notice}</p>}
 
       <InfoCard b={b} canEdit={canEdit} onSaved={(msg) => run(async () => msg)} onError={setError} />
-      <FootprintCard b={b} canEdit={canEdit} onSave={(g) => run(async () => { await api(`/admin/highrise/${id}`, { method: 'PATCH', body: { footprint: g } }); return g ? 'Đã lưu ranh khối nhà.' : 'Đã xoá ranh khối nhà.'; })} />
+      <FootprintCard b={b} canEdit={canEdit} reload={load} onSave={(g) => run(async () => { await api(`/admin/highrise/${id}`, { method: 'PATCH', body: { footprint: g } }); return g ? 'Đã lưu ranh khối nhà.' : 'Đã xoá ranh khối nhà.'; })} />
       <UnitsCard b={b} canEdit={canEdit} reload={load} run={run} />
       <ImagesCard b={b} canEdit={canEdit} run={run} />
     </div>
@@ -119,12 +120,22 @@ function InfoCard({ b, canEdit, onSaved, onError }: { b: HighriseBuilding; canEd
 
 // ---------------------------------------------------------------- Ranh khối nhà (vẽ trên bản đồ)
 
-function FootprintCard({ b, canEdit, onSave }: { b: HighriseBuildingDetail; canEdit: boolean; onSave: (g: GeoJsonGeometry | null) => void }) {
+function FootprintCard({ b, canEdit, onSave, reload }: { b: HighriseBuildingDetail; canEdit: boolean; onSave: (g: GeoJsonGeometry | null) => void; reload: () => Promise<unknown> }) {
   const ref = useRef<HTMLDivElement>(null);
   const [map, setMap] = useState<MlMap | null>(null);
   const [drawing, setDrawing] = useState(false);
   const draw = useBoundaryDraw(map, drawing);
   const [others, setOthers] = useState<HighriseBuilding[]>([]);
+  // Ảnh mặt bằng làm nền để vẽ ranh theo
+  const plans = b.images.filter((i) => i.kind === 'floor');
+  const [ovId, setOvId] = useState<string>(() => plans.find((i) => i.placement)?.id ?? '');
+  const ov = plans.find((i) => i.id === ovId) ?? null;
+  const [pl, setPl] = useState<ImagePlacement | null>(null);
+  const [opacity, setOpacity] = useState(0.7);
+  const [saving, setSaving] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  const aspect = ov?.width && ov?.height ? ov.height / ov.width : 0.6;
+  const dirty = !!ov && !!pl && JSON.stringify(pl) !== JSON.stringify(ov.placement ?? null);
 
   useEffect(() => {
     api<HighriseBuilding[]>(`/admin/highrise?projectId=${b.projectId}`).then((xs) => setOthers(xs.filter((x) => x.id !== b.id && x.footprint))).catch(() => undefined);
@@ -132,13 +143,14 @@ function FootprintCard({ b, canEdit, onSave }: { b: HighriseBuildingDetail; canE
 
   useEffect(() => {
     if (!ref.current) return;
-    const m = new maplibregl.Map({ container: ref.current, style: baseStyle('satellite'), center: [105.78, 20.95], zoom: 15, pitch: 45, maxPitch: 70, attributionControl: { compact: true } });
+    const m = new maplibregl.Map({ container: ref.current, style: baseStyle('satellite'), center: [105.78, 20.95], zoom: 15, pitch: 45, maxPitch: 70, maxZoom: 22, attributionControl: { compact: true } });
     m.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'top-right');
     m.on('load', () => {
       m.addSource('hr-self', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
       m.addSource('hr-others', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
       m.addLayer({ id: 'hr-others', type: 'fill-extrusion', source: 'hr-others', paint: { 'fill-extrusion-color': '#cbd5e1', 'fill-extrusion-height': ['get', 'h'], 'fill-extrusion-opacity': 0.6 } });
-      m.addLayer({ id: 'hr-self', type: 'fill-extrusion', source: 'hr-self', paint: { 'fill-extrusion-color': '#22c55e', 'fill-extrusion-height': ['get', 'h'], 'fill-extrusion-opacity': 0.8 } });
+      m.addLayer({ id: 'hr-self', type: 'fill-extrusion', source: 'hr-self', filter: ['==', ['get', 'k'], '3d'], paint: { 'fill-extrusion-color': '#22c55e', 'fill-extrusion-height': ['get', 'h'], 'fill-extrusion-opacity': 0.8 } });
+      m.addLayer({ id: 'hr-self-line', type: 'line', source: 'hr-self', filter: ['==', ['get', 'k'], '2d'], paint: { 'line-color': '#22c55e', 'line-width': 3 } });
       setMap(m);
     });
     return () => { m.remove(); setMap(null); };
@@ -149,7 +161,8 @@ function FootprintCard({ b, canEdit, onSave }: { b: HighriseBuildingDetail; canE
   useEffect(() => {
     if (!map) return;
     const h = (x: HighriseBuilding) => x.floors * x.floorHeight;
-    (map.getSource('hr-self') as GeoJSONSource).setData({ type: 'FeatureCollection', features: b.footprint && !drawing ? [{ type: 'Feature', properties: { h: h(b) }, geometry: b.footprint as never }] : [] });
+    const flat = !!ov; // đang dùng ảnh nền: ranh hiện dạng đường viền để không che ảnh
+    (map.getSource('hr-self') as GeoJSONSource).setData({ type: 'FeatureCollection', features: b.footprint && !drawing ? [{ type: 'Feature', properties: { h: h(b), k: flat ? '2d' : '3d' }, geometry: b.footprint as never }] : [] });
     (map.getSource('hr-others') as GeoJSONSource).setData({ type: 'FeatureCollection', features: others.map((x) => ({ type: 'Feature', properties: { h: h(x) }, geometry: x.footprint as never })) });
     if (fitted.current) return;
     const box = geometryBBox(b.footprint) ?? others.map((x) => geometryBBox(x.footprint)).find(Boolean);
@@ -157,7 +170,88 @@ function FootprintCard({ b, canEdit, onSave }: { b: HighriseBuildingDetail; canE
     api<{ location: [number, number] | null }>(`/admin/projects/${b.projectId}`).then((p) => {
       if (p.location && !fitted.current) { map.jumpTo({ center: p.location, zoom: 16 }); fitted.current = true; }
     }).catch(() => undefined);
-  }, [map, b, others, drawing]);
+  }, [map, b, others, drawing, ov]);
+
+  // Chọn ảnh → lấy vị trí đã lưu; chưa có thì đặt giữa ranh hiện có (hoặc giữa bản đồ), rộng gần bằng tòa
+  useEffect(() => {
+    if (!ov) { setPl(null); return; }
+    if (ov.placement) { setPl(ov.placement); return; }
+    const from = plans.find((i) => i.placement && i.width && i.height && ov.width && ov.height && Math.abs(i.height / i.width - ov.height / ov.width) < 0.02)?.placement;
+    if (from) { setPl(from); return; }
+    const box = geometryBBox(b.footprint);
+    const c = box ? [(box[0] + box[2]) / 2, (box[1] + box[3]) / 2] : map ? [map.getCenter().lng, map.getCenter().lat] : [105.78, 20.95];
+    const wM = box ? Math.max(30, (box[2] - box[0]) * 111195 * Math.cos((c[1] * Math.PI) / 180) * 1.6) : 120;
+    setPl({ lng: c[0], lat: c[1], width: Math.round(wM), rotation: 0 });
+    map?.easeTo({ center: c as [number, number], pitch: 0, duration: 400 });
+  }, [ovId, map]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Lớp ảnh nền
+  useEffect(() => {
+    if (!map) return;
+    const src = map.getSource('hr-ov') as maplibregl.ImageSource | undefined;
+    if (!ov || !pl) {
+      if (map.getLayer('hr-ov')) map.removeLayer('hr-ov');
+      if (src) map.removeSource('hr-ov');
+      return;
+    }
+    const coords = placementCorners(pl, aspect) as [[number, number], [number, number], [number, number], [number, number]];
+    if (src && (src as unknown as { url?: string }).url === ov.url) src.setCoordinates(coords);
+    else {
+      if (map.getLayer('hr-ov')) map.removeLayer('hr-ov');
+      if (src) map.removeSource('hr-ov');
+      map.addSource('hr-ov', { type: 'image', url: ov.url, coordinates: coords });
+      map.addLayer({ id: 'hr-ov', type: 'raster', source: 'hr-ov', paint: { 'raster-opacity': opacity, 'raster-fade-duration': 0 } }, 'hr-others');
+    }
+    map.setPaintProperty('hr-ov', 'raster-opacity', opacity);
+  }, [map, ov, pl, aspect, opacity]);
+
+  // Tay nắm: ✥ kéo để dời ảnh, ↻ ở góc phải-trên kéo để xoay + phóng to/thu nhỏ
+  const plRef = useRef(pl);
+  plRef.current = pl;
+  const handles = useRef<{ move: maplibregl.Marker; corner: maplibregl.Marker; dragging: boolean } | null>(null);
+  // Gõ số xoay / bề rộng → đưa tay nắm về đúng góc ảnh
+  useEffect(() => {
+    const h = handles.current;
+    if (!h || h.dragging || !pl) return;
+    h.move.setLngLat([pl.lng, pl.lat]);
+    h.corner.setLngLat(placementCorners(pl, aspect)[1]);
+  }, [pl, aspect]);
+  useEffect(() => {
+    if (!map || !ov || !pl || drawing || !canEdit) return;
+    const mk = (cls: string, text: string, title: string) => { const el = document.createElement('div'); el.className = `hr-ov-handle ${cls}`; el.textContent = text; el.title = title; return el; };
+    const move = new maplibregl.Marker({ element: mk('move', '✥', 'Kéo để dời ảnh'), draggable: true }).setLngLat([pl.lng, pl.lat]).addTo(map);
+    const corner = new maplibregl.Marker({ element: mk('rot', '↻', 'Kéo để xoay và phóng to / thu nhỏ ảnh'), draggable: true }).setLngLat(placementCorners(pl, aspect)[1]).addTo(map);
+    const hs = { move, corner, dragging: false };
+    handles.current = hs;
+    for (const k of [move, corner]) { k.on('dragstart', () => { hs.dragging = true; }); k.on('dragend', () => { hs.dragging = false; }); }
+    move.on('drag', () => {
+      const p = plRef.current!; const ll = move.getLngLat();
+      const next = { ...p, lng: +ll.lng.toFixed(7), lat: +ll.lat.toFixed(7) };
+      setPl(next); corner.setLngLat(placementCorners(next, aspect)[1]);
+    });
+    corner.on('drag', () => {
+      const p = plRef.current!; const ll = corner.getLngLat();
+      const L = new Local([p.lng, p.lat]);
+      const [dx, dy] = L.toM([ll.lng, ll.lat]);
+      const width = Math.max(1, (2 * Math.hypot(dx, dy)) / Math.sqrt(1 + aspect * aspect));
+      const rot = -((Math.atan2(dy, dx) - Math.atan(aspect)) * 180) / Math.PI;
+      setPl({ ...p, width: Math.round(width * 100) / 100, rotation: Math.round((((rot % 360) + 360) % 360) * 100) / 100 });
+    });
+    corner.on('dragend', () => { const p = plRef.current!; corner.setLngLat(placementCorners(p, aspect)[1]); });
+    return () => { move.remove(); corner.remove(); handles.current = null; };
+  }, [map, ov?.id, drawing, canEdit, aspect, pl === null]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const savePlacement = async () => {
+    if (!ov || !pl) return;
+    setSaving(true); setMsg(null);
+    try { await api(`/admin/highrise-images/${ov.id}`, { method: 'PATCH', body: { placement: pl } }); await reload(); setMsg('Đã lưu vị trí ảnh.'); }
+    catch (e) { setMsg((e as Error).message); }
+    finally { setSaving(false); }
+  };
+  const setNum = (k: 'width' | 'rotation') => (e: React.ChangeEvent<HTMLInputElement>) => {
+    const n = Number(e.target.value.replace(',', '.'));
+    if (Number.isFinite(n) && pl) setPl({ ...pl, [k]: k === 'width' ? Math.max(1, n) : n });
+  };
 
   const start = () => {
     draw.reset(ringFromBoundary(b.footprint) ?? []);
@@ -168,13 +262,39 @@ function FootprintCard({ b, canEdit, onSave }: { b: HighriseBuildingDetail; canE
     if (draw.points.length < 3) return;
     onSave({ type: 'Polygon', coordinates: [[...draw.points, draw.points[0]]] } as GeoJsonGeometry);
     setDrawing(false);
-    map?.easeTo({ pitch: 45, duration: 300 });
+    if (!ov) map?.easeTo({ pitch: 45, duration: 300 });
   };
 
   return (
     <section className="card">
       <h2>Ranh khối nhà trên bản đồ</h2>
       <p className="muted small">Vẽ đường bao mặt bằng tòa nhà trên ảnh vệ tinh. Trang Cao tầng dựng khối 3D cao <b>{b.floors} tầng × {String(b.floorHeight).replace('.', ',')} m</b> từ ranh này. Các tòa khác của dự án hiện màu xám.</p>
+      {canEdit && (
+        <div className="hr-ov-bar">
+          <label className="inline">Ảnh mặt bằng làm nền
+            <select value={ovId} onChange={(e) => { setOvId(e.target.value); setMsg(null); }} aria-label="Ảnh mặt bằng làm nền">
+              <option value="">— Không dùng ảnh —</option>
+              {plans.map((i) => <option key={i.id} value={i.id}>{i.title || 'Mặt bằng'}{i.floorFrom ? ` (tầng ${i.floorFrom}${i.floorTo && i.floorTo !== i.floorFrom ? `–${i.floorTo}` : ''})` : ''}{i.placement ? ' ✓' : ''}</option>)}
+            </select>
+          </label>
+          {!plans.length && <span className="muted small">Tải ảnh mặt bằng tầng ở mục <b>Ảnh mặt bằng tầng & layout căn</b> bên dưới rồi chọn ở đây.</span>}
+          {ov && pl && (
+            <>
+              <label className="inline">Xoay (°)<input type="number" step="0.5" value={pl.rotation} onChange={setNum('rotation')} aria-label="Góc xoay ảnh" /></label>
+              <label className="inline">Rộng (m)<input type="number" step="0.5" min="1" value={pl.width} onChange={setNum('width')} aria-label="Bề rộng ảnh" /></label>
+              <label className="inline">Độ đậm<input type="range" min="0.2" max="1" step="0.05" value={opacity} onChange={(e) => setOpacity(Number(e.target.value))} aria-label="Độ đậm ảnh" /></label>
+              <button className="btn small primary" onClick={savePlacement} disabled={!dirty || saving}>{saving ? 'Đang lưu…' : dirty ? 'Lưu vị trí ảnh' : '✓ Đã lưu vị trí'}</button>
+            </>
+          )}
+          {msg && <span className="small">{msg}</span>}
+        </div>
+      )}
+      {canEdit && ov && !drawing && (
+        <p className="muted small" style={{ margin: '0 0 8px' }}>
+          Kéo <b>✥</b> để dời ảnh, kéo <b>↻</b> (góc phải-trên) để xoay và phóng to cho khớp ảnh vệ tinh; gõ số để chỉnh nhỏ. Khớp xong bấm <b>Lưu vị trí ảnh</b>, rồi <b>Vẽ ranh</b> theo mép tường trên ảnh.
+          Ảnh đã đặt vị trí sẽ được phủ lên mặt sàn tầng đang xem trong khối 3D ở trang Cao tầng.
+        </p>
+      )}
       {canEdit && (
         <div className="row" style={{ marginBottom: 8 }}>
           {!drawing ? (
@@ -186,7 +306,7 @@ function FootprintCard({ b, canEdit, onSave }: { b: HighriseBuildingDetail; canE
             <>
               <span className="muted small">Bấm lên bản đồ để thêm góc · kéo góc để sửa · bấm chuột phải vào góc để xoá. {draw.points.length} góc{draw.points.length >= 3 && <> · ≈ <b>{formatArea(ringAreaM2(draw.points))}</b></>}</span>
               <button className="btn small" onClick={draw.undo} disabled={!draw.canUndo}>Hoàn tác</button>
-              <button className="btn small" onClick={() => { setDrawing(false); map?.easeTo({ pitch: 45, duration: 300 }); }}>Huỷ</button>
+              <button className="btn small" onClick={() => { setDrawing(false); if (!ov) map?.easeTo({ pitch: 45, duration: 300 }); }}>Huỷ</button>
               <button className="btn small primary" onClick={save} disabled={draw.points.length < 3}>Lưu ranh</button>
             </>
           )}

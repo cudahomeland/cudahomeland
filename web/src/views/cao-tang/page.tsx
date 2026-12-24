@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import maplibregl, { type GeoJSONSource, type Map as MlMap } from 'maplibre-gl';
-import { HighriseLayer, siteFeatures } from '@/lib/highrise3d';
+import { HighriseLayer, siteFeatures, type FloorPlan } from '@/lib/highrise3d';
 import type { HighriseBuilding, HighriseBuildingDetail, HighriseImage, HighriseUnit } from '@/shared/types';
 import { bedroomsOf, floorPlansFor, layoutsFor, SALE_STATUS_LABEL } from '@/shared/types';
 import { baseStyle, applyBasemap, type Basemap } from '@/lib/imagery';
@@ -102,6 +102,12 @@ export default function HighrisePage() {
   }, []);
 
   const buildings = data?.buildings ?? [];
+  // Ảnh mặt bằng của tầng đang xem đã được đặt vị trí trong quản trị → phủ lên mặt sàn trong khối 3D
+  const floorPlan = useMemo<FloorPlan | null>(() => {
+    if (!detail || detail.id !== selId || !floor) return null;
+    const img = floorPlansFor(detail.images, floor).find((i) => i.placement && i.width && i.height);
+    return img ? { url: img.url, placement: img.placement!, aspect: img.height! / img.width! } : null;
+  }, [detail, selId, floor]);
   const sel = buildings.find((b) => b.id === selId) ?? null;
 
   return (
@@ -117,7 +123,7 @@ export default function HighrisePage() {
       </header>
 
       <div className="hr-main">
-        <HighriseMap buildings={buildings} sel={sel} floor={floor} basemap={basemap} onSelect={selectBuilding} />
+        <HighriseMap buildings={buildings} sel={sel} floor={floor} plan={floorPlan} basemap={basemap} onSelect={selectBuilding} />
 
         <div className="hr-basemap" role="group" aria-label="Nền bản đồ">
           <button className={basemap === 'satellite' ? 'on' : ''} onClick={() => setBasemap('satellite')}>Vệ tinh</button>
@@ -154,8 +160,8 @@ export default function HighrisePage() {
 
 // ---------------------------------------------------------------- Bản đồ 3D
 
-function HighriseMap({ buildings, sel, floor, basemap, onSelect }: {
-  buildings: HighriseBuilding[]; sel: HighriseBuilding | null; floor: number | null; basemap: Basemap; onSelect: (id: string) => void;
+function HighriseMap({ buildings, sel, floor, plan, basemap, onSelect }: {
+  buildings: HighriseBuilding[]; sel: HighriseBuilding | null; floor: number | null; plan: FloorPlan | null; basemap: Basemap; onSelect: (id: string) => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [map, setMap] = useState<MlMap | null>(null);
@@ -204,7 +210,7 @@ function HighriseMap({ buildings, sel, floor, basemap, onSelect }: {
       features: withShape.map((b) => ({ type: 'Feature', id: b.id, properties: { id: b.id, h: heightOf(b) + 4 }, geometry: b.footprint as never })),
     } as never);
     (map.getSource('hr-site') as GeoJSONSource).setData(siteFeatures(withShape) as never);
-    layer.current?.update(withShape, sel?.id ?? null, floor);
+    layer.current?.update(withShape, sel?.id ?? null, floor, plan);
 
     const box = labelsRef.current!;
     box.replaceChildren();
@@ -247,7 +253,7 @@ function HighriseMap({ buildings, sel, floor, basemap, onSelect }: {
         { padding: { top: 140, bottom: 80, left: window.innerWidth > 900 ? 420 : 40, right: 60 }, maxZoom: 17.5, pitch: 55, bearing: -20, duration: 0 });
       fitted.current = true;
     }
-  }, [map, buildings, sel, floor]);
+  }, [map, buildings, sel, floor, plan]);
 
   // Bay tới tòa khi chọn
   useEffect(() => {

@@ -47,7 +47,9 @@ async function demo(page: Page) {
     }
     await ok(admin.post(`${P}/admin/highrise/${b.id}/units/import`, { data: { rows } }));
     const png = await planPng(page, `MẶT BẰNG TẦNG 4–25 · TÒA ${code}`);
-    await ok(admin.post(`${P}/admin/highrise/${b.id}/images`, { multipart: { kind: 'floor', title: 'Mặt bằng tầng 4–25', floorFrom: '4', floorTo: '25', file: { name: 'mb.png', mimeType: 'image/png', buffer: png } } }), 201);
+    const mb = await ok(admin.post(`${P}/admin/highrise/${b.id}/images`, { multipart: { kind: 'floor', title: 'Mặt bằng tầng 4–25', floorFrom: '4', floorTo: '25', file: { name: 'mb.png', mimeType: 'image/png', buffer: png } } }), 201);
+    // đặt ảnh trùng ranh tòa → mặt sàn tầng cắt trong khối 3D phủ ảnh mặt bằng
+    await ok(admin.patch(`${P}/admin/highrise-images/${mb.id}`, { data: { placement: { lng: 105.829 + i * 0.0009 + 0.00025, lat: 21.0245 + 0.000125, width: 58, rotation: 0 } } }));
     await ok(admin.post(`${P}/admin/highrise/${b.id}/images`, { multipart: { kind: 'layout', title: 'Layout căn 3N2VS', axes: '01, 05', file: { name: 'l.png', mimeType: 'image/png', buffer: await planPng(page, 'LAYOUT 3N2VS') } } }), 201);
     await ok(admin.patch(`${P}/admin/highrise/${b.id}`, { data: { status: 'published' } }));
     ids.push(b.id);
@@ -162,4 +164,30 @@ test('quản trị: tạo tòa, nhập file CSV, sửa giá một căn, đăng',
   await page.getByRole('button', { name: 'Lưu', exact: true }).click();
   await expect(page.locator('.hr-matrix .hr-cell').first()).toContainText('2,6 tỷ');
   await page.screenshot({ path: 'test-results/highrise-admin.png', fullPage: true });
+
+  // Ảnh mặt bằng làm nền để vẽ ranh: chọn ảnh, chỉnh góc xoay, lưu vị trí
+  const plan = await planPng(await page.context().newPage(), 'MAT BANG');
+  const bid = page.url().split('/').pop()!;
+  await ok(admin.post(`${P}/admin/highrise/${bid}/images`, { multipart: { kind: 'floor', title: 'MB điển hình', floorFrom: '5', floorTo: '6', file: { name: 'mb.png', mimeType: 'image/png', buffer: plan } } }), 201);
+  await page.reload();
+  await page.getByLabel('Ảnh mặt bằng làm nền').selectOption({ label: 'MB điển hình (tầng 5–6)' });
+  await expect(page.locator('.hr-ov-handle.move')).toBeVisible();
+  await expect(page.locator('.hr-ov-handle.rot')).toBeVisible();
+  const before = await page.locator('.hr-ov-handle.rot').boundingBox();
+  await page.getByLabel('Góc xoay ảnh').fill('15');
+  await expect.poll(async () => (await page.locator('.hr-ov-handle.rot').boundingBox())?.y).not.toBe(before?.y);
+  // kéo tay nắm dời ảnh
+  const mv = (await page.locator('.hr-ov-handle.move').boundingBox())!;
+  await page.mouse.move(mv.x + mv.width / 2, mv.y + mv.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(mv.x + 60, mv.y + 30, { steps: 6 });
+  await page.mouse.up();
+  await page.getByRole('button', { name: 'Lưu vị trí ảnh' }).click();
+  await expect(page.getByText('Đã lưu vị trí ảnh.')).toBeVisible();
+  const d = await ok(admin.get(`${P}/admin/highrise/${bid}`));
+  const placed = d.images.find((i: { title: string }) => i.title === 'MB điển hình').placement;
+  expect(placed.rotation).toBe(15);
+  expect(placed.width).toBeGreaterThan(20);
+  await page.waitForTimeout(1500);
+  await page.locator('.hr-admin-map').screenshot({ path: 'test-results/highrise-admin-overlay.png' });
 });
