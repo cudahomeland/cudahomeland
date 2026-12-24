@@ -183,6 +183,9 @@ test('điện thoại: bảng dưới kéo lên/xuống, chọn căn mở bảng
   expect(w).toBeLessThanOrEqual(390);
   await page.waitForTimeout(1500);
   await page.screenshot({ path: 'test-results/highrise-mobile.png' });
+  // dòng ghi nguồn bản đồ thu về nút ⓘ, không chiếm chỗ trên bản đồ
+  await expect(page.locator('.maplibregl-ctrl-attrib-button')).toBeVisible();
+  await expect(page.locator('.maplibregl-ctrl-attrib-inner')).toBeHidden();
   await page.locator('.hr-unit').nth(2).click();
   await expect(page.locator('.hr-unit-panel .hr-price')).toBeVisible();
   await page.screenshot({ path: 'test-results/highrise-mobile-unit.png' });

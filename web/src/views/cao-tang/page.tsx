@@ -208,6 +208,17 @@ function HighriseMap({ buildings, sel, floor, plan, basemap, onSelect, onFloor, 
     // Giống trang chủ: phóng to/thu nhỏ, nút định vị; hướng + 2D/3D do vòng điều hướng góc phải dưới
     m.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
     m.addControl(new maplibregl.GeolocateControl({}), 'top-right');
+    // Điện thoại: dòng ghi nguồn bản đồ thu về nút ⓘ (giống trang chủ); người dùng tự bấm ⓘ mở thì để yên
+    let attribUserOpened = false;
+    const collapseAttrib = () => {
+      if (attribUserOpened || !window.matchMedia('(max-width: 900px)').matches) return;
+      const el = ref.current?.querySelector('.maplibregl-ctrl-attrib.maplibregl-compact-show');
+      if (el) { el.classList.remove('maplibregl-compact-show'); el.removeAttribute('open'); }
+    };
+    ref.current.addEventListener('click', (e) => { if ((e.target as Element | null)?.closest?.('.maplibregl-ctrl-attrib-button')) attribUserOpened = true; }, true);
+    m.on('styledata', collapseAttrib);
+    m.on('idle', collapseAttrib);
+    m.on('click', () => { attribUserOpened = false; collapseAttrib(); });
     // Bản đồ đứng yên (không bay/xoay) → data-idle, dùng cho kiểm thử tự động
     m.on('movestart', () => { delete ref.current?.dataset.idle; });
     m.on('idle', () => { if (ref.current) ref.current.dataset.idle = '1'; });
