@@ -1301,9 +1301,21 @@ a.ct-item:hover { border-color: var(--accent); transform: translateY(-1px); tran
 .hr-main .navdial { z-index: 5; }
 @media (max-width: 900px) {
   .hr-main .navdial { top: 62px; bottom: auto; left: 10px; right: auto; transform: scale(.62); transform-origin: top left; }
-  .hr-panel { top: auto; left: 0; right: 0; bottom: 0; width: auto; max-height: 52%; border-radius: 14px 14px 0 0; }
-  .hr-panel.closed { max-height: none; }
-  .hr-panel-toggle { display: block; }
+  /* Bảng dưới kéo lên/xuống (useBottomSheet đặt --sheet-h) */
+  .hr-main.has-sheet { --sheet-h: 45%; }
+  .hr-main.has-sheet .hr-panel { top: auto; left: 0; right: 0; bottom: 0; width: auto; height: var(--sheet-h); display: block; overflow-y: auto; overscroll-behavior: contain;
+    border-radius: 16px 16px 0 0; box-shadow: 0 -4px 16px rgba(0,0,0,.18); transition: height .25s ease; }
+  /* bản đồ nằm trên bảng: kéo bảng xuống thì bản đồ dài ra (tối đa nửa dưới vẫn để bảng phủ lên) */
+  .hr-main.has-sheet .hr-map { bottom: calc(min(var(--sheet-h), 50%) - 14px); transition: bottom .25s ease; }
+  .hr-main.has-sheet .hr-panel.dragging, .hr-main.has-sheet:has(.hr-panel.dragging) .hr-map { transition: none; }
+  .hr-main.sheet-peek .hr-panel { overflow: hidden; }
+  .hr-main.sheet-peek .hr-panel-body { display: none; }
+  .hr-main.has-sheet .hr-panel-body { overflow: visible; padding-top: 4px; }
+  .hr-panel .sheet-handle { width: 100%; margin: 0; background: rgba(255,255,255,.97); }
+  .hr-peek b { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .hr-peek small { flex: none; }
+  .hr-peek { display: flex; align-items: baseline; gap: 10px; width: 100%; border: 0; background: none; padding: 2px 16px 10px; font: inherit; font-size: 15px; text-align: left; cursor: pointer; color: var(--accent-darker); }
+  .hr-peek small { margin-left: auto; color: var(--muted); font-size: 12px; }
   .hr-unit-panel { top: auto; left: 0; right: 0; bottom: 0; width: auto; height: 78%; border-radius: 14px 14px 0 0; z-index: 8; }
   .hr-basemap { bottom: auto; top: 12px; }
   .hr-cell { width: 62px; }

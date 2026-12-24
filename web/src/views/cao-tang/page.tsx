@@ -11,6 +11,7 @@ import { axesOf, floorName, fmtM2, fmtUnitPrice, UNIT_STATUS_COLOR } from '@/lib
 import { SocialLinksBar } from '@/components/Social';
 import { ConsultCard } from '@/components/ConsultCard';
 import NavDial from '@/components/NavDial';
+import { useBottomSheet } from '@/components/useBottomSheet';
 
 const API = process.env.NEXT_PUBLIC_API_URL || '/api/v1';
 const EMPTY = { type: 'FeatureCollection', features: [] } as const;
@@ -52,7 +53,19 @@ export default function HighrisePage() {
   const [matrix, setMatrix] = useState(false);
   const [zoomImg, setZoomImg] = useState<HighriseImage | null>(null);
   const [basemap, setBasemap] = useState<Basemap>('satellite');
-  const [listOpen, setListOpen] = useState(true);
+  // Điện thoại: bảng dưới kéo lên/xuống như trang chủ (thu nhỏ → nửa → toàn màn hình)
+  const [narrow, setNarrow] = useState(false);
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 900px)');
+    const on = () => setNarrow(mq.matches);
+    on();
+    mq.addEventListener('change', on);
+    return () => mq.removeEventListener('change', on);
+  }, []);
+  const mainRef = useRef<HTMLDivElement>(null);
+  const panelRef = useRef<HTMLElement>(null);
+  const sheet = useBottomSheet(narrow, mainRef, panelRef);
+  const openSheet = sheet.setSnap;
   const initial = useRef<{ toa: string | null; tang: string | null; can: string | null } | null>(null);
 
   // Đọc tham số link (?toa=…&tang=…&can=…) và tải danh sách tòa
@@ -99,8 +112,8 @@ export default function HighrisePage() {
 
   const selectBuilding = useCallback((id: string | null) => {
     setSelId(id); setUnitId(null); setMatrix(false); setTypeFilter(''); setOnlyAvail(false);
-    if (id) setListOpen(true);
-  }, []);
+    if (id) openSheet('half');
+  }, [openSheet]);
 
   const buildings = data?.buildings ?? [];
   // Ảnh mặt bằng của tầng đang xem đã được đặt vị trí trong quản trị → phủ lên mặt sàn trong khối 3D
@@ -123,9 +136,9 @@ export default function HighrisePage() {
         <SocialLinksBar className="tb-social" />
       </header>
 
-      <div className="hr-main">
+      <div ref={mainRef} className={`hr-main${narrow ? ` has-sheet sheet-${sheet.snap}` : ''}`}>
         <HighriseMap buildings={buildings} sel={sel} floor={floor} plan={floorPlan} basemap={basemap} onSelect={selectBuilding}
-          onFloor={(f) => { setFloor(f); setUnitId(null); setListOpen(true); }}
+          onFloor={(f) => { setFloor(f); setUnitId(null); if (sheet.snap === 'peek') openSheet('half'); }}
           floorTip={(f) => { const n = detail?.units.filter((u) => u.floor === f && u.saleStatus === 'available').length ?? 0; return `${detail ? floorName(f, detail.podiumFloors) : `Tầng ${f}`}${n ? ` · còn ${n} căn` : ''} – bấm để xem`; }} />
 
         <div className="hr-basemap" role="group" aria-label="Nền bản đồ">
@@ -133,11 +146,14 @@ export default function HighrisePage() {
           <button className={basemap === 'streets' ? 'on' : ''} onClick={() => setBasemap('streets')}>Bản đồ</button>
         </div>
 
-        <aside className={`hr-panel${listOpen ? '' : ' closed'}`} aria-label={detail ? `Tòa ${detail.name}` : 'Danh sách tòa'}>
-          <button type="button" className="hr-panel-toggle" onClick={() => setListOpen((x) => !x)} aria-expanded={listOpen}>
-            {listOpen ? '▾ Thu gọn' : detail ? `▴ ${detail.name} · ${floor ? `Tầng ${floor}` : ''}` : '▴ Danh sách tòa'}
-          </button>
-          {listOpen && (
+        <aside ref={panelRef} className="hr-panel" aria-label={detail ? `Tòa ${detail.name}` : 'Danh sách tòa'}>
+          {narrow && <button type="button" className="sheet-handle" aria-label="Kéo lên để xem thêm, kéo xuống để thu nhỏ" onClick={sheet.toggle}><span /></button>}
+          {narrow && sheet.snap === 'peek' && (
+            <button type="button" className="hr-peek" onClick={() => openSheet('half')}>
+              <b>{detail && sel ? `${detail.name}${floor ? ` · Tầng ${floor}` : ''}` : 'Danh sách tòa'}</b><small>▴ Xem căn</small>
+            </button>
+          )}
+          {(
             <div className="hr-panel-body">
               {error && <p className="alert error">{error}</p>}
               {!data && !error && <p className="muted">Đang tải…</p>}
@@ -300,7 +316,7 @@ function HighriseMap({ buildings, sel, floor, plan, basemap, onSelect, onFloor, 
     const b = geometryBBox(sel.footprint)!;
     const wide = window.innerWidth > 900;
     map.fitBounds([[b[0], b[1]], [b[2], b[3]]], {
-      padding: wide ? { top: 140, bottom: 140, left: 460, right: 120 } : { top: 60, bottom: Math.round(window.innerHeight * 0.5), left: 40, right: 40 },
+      padding: wide ? { top: 140, bottom: 140, left: 460, right: 120 } : { top: 70, bottom: 40, left: 40, right: 40 },
       maxZoom: 18, pitch: 60, bearing: map.getBearing(), duration: 1200,
     });
   }, [map, sel?.id]); // eslint-disable-line react-hooks/exhaustive-deps

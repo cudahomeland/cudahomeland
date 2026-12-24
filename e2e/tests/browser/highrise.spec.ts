@@ -173,7 +173,7 @@ test('nút bản đồ giống trang chủ: +/−, định vị, vòng hướng 
   await expect(pano).toHaveAttribute('aria-pressed', 'false');
 });
 
-test('điện thoại: bảng dưới đáy, chọn căn mở bảng chi tiết', async ({ browser }) => {
+test('điện thoại: bảng dưới kéo lên/xuống, chọn căn mở bảng chi tiết', async ({ browser }) => {
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, baseURL: test.info().project.use.baseURL });
   const page = await ctx.newPage();
   const { ids } = await demo(page);
@@ -188,6 +188,32 @@ test('điện thoại: bảng dưới đáy, chọn căn mở bảng chi tiết'
   await page.screenshot({ path: 'test-results/highrise-mobile-unit.png' });
   await page.getByRole('button', { name: 'Đóng' }).click();
   await expect(page.locator('.hr-unit-panel')).toHaveCount(0);
+
+  // vuốt thanh kéo xuống: bảng thu nhỏ, bản đồ dài ra; vuốt lên lại: bảng mở
+  const mapH = async () => (await page.locator('.hr-map').boundingBox())!.height;
+  const before = await mapH();
+  const handle = page.locator('.hr-panel .sheet-handle');
+  const swipe = async (dy: number) => {
+    const hb = (await handle.boundingBox())!;
+    const x = hb.x + hb.width / 2, y = hb.y + hb.height / 2;
+    const cdp = await ctx.newCDPSession(page);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+    for (let k = 1; k <= 8; k++) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: y + (dy * k) / 8 }] });
+    await page.waitForTimeout(200); // dừng tay → không tính là vuốt nhanh
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await page.waitForTimeout(500);
+  };
+  await swipe(320);
+  await expect(page.locator('.hr-main.sheet-peek')).toBeVisible();
+  await expect(page.locator('.hr-peek')).toContainText('Tầng');
+  expect(await mapH()).toBeGreaterThan(before + 150);
+  await page.screenshot({ path: 'test-results/highrise-mobile-peek.png' });
+  await swipe(-600);
+  await expect(page.locator('.hr-main.sheet-full')).toBeVisible();
+  await expect(page.locator('.hr-unit').first()).toBeVisible();
+  await page.screenshot({ path: 'test-results/highrise-mobile-full.png' });
+  await page.locator('.hr-panel .sheet-handle').click(); // bấm thanh kéo → về nửa màn hình
+  await expect(page.locator('.hr-main.sheet-half')).toBeVisible();
   await ctx.close();
 });
 
