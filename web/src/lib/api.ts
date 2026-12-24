@@ -1,7 +1,8 @@
 const BASE = process.env.NEXT_PUBLIC_API_URL || '/api/v1';
 
 export class ApiError extends Error {
-  constructor(public status: number, message: string) {
+  /** data: nội dung JSON lỗi của máy chủ (VD danh sách lỗi từng dòng khi nhập file) */
+  constructor(public status: number, message: string, public data?: unknown) {
     super(message);
   }
 }
@@ -27,7 +28,7 @@ export async function api<T>(path: string, init: { method?: string; body?: unkno
   const data = await res.json().catch(() => null);
   if (!res.ok) {
     const msg = data?.message;
-    throw new ApiError(res.status, Array.isArray(msg) ? msg.join('; ') : msg || `Lỗi ${res.status}`);
+    throw new ApiError(res.status, Array.isArray(msg) ? msg.join('; ') : msg || `Lỗi ${res.status}`, data);
   }
   return data as T;
 }

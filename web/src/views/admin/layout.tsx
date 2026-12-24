@@ -50,6 +50,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   const nav = [
     { href: '/admin/projects', label: 'Dự án', show: true },
     { href: '/admin/properties', label: 'Sản phẩm', show: true },
+    { href: '/admin/highrise', label: 'Cao tầng', show: true },
     { href: '/admin/news', label: 'Tin tức', show: user.permissions.includes('news.manage') },
     { href: '/admin/documents', label: 'Kho tài liệu', show: user.permissions.includes('documents.manage') },
     { href: '/admin/planning', label: 'Quy hoạch', show: user.permissions.includes('layer.manage') },

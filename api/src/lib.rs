@@ -12,6 +12,7 @@ pub mod documents;
 pub mod files;
 pub mod geom;
 pub mod georef;
+pub mod highrise;
 pub mod media;
 pub mod mvt;
 pub mod news;
@@ -139,6 +140,11 @@ async fn route(c: &mut Ctx, m: &str, s: &[&str]) -> ApiResult<Response> {
         ("GET", ["documents", id, "bundle"]) => documents::bundle(c, id).await,
         ("POST", ["contact"]) => contacts::create(c).await,
 
+        // ---- công khai: cao tầng
+        ("GET", ["highrise"]) => highrise::list_public(c).await,
+        ("GET", ["highrise", "buildings", id]) => highrise::detail_public(c, id).await,
+        ("GET", ["highrise-images", id]) => highrise::image(c, id).await,
+
         // ---- công khai: sản phẩm
         ("GET", ["properties"]) => properties::search(c).await,
         ("GET", ["properties", "map"]) => properties::map_points(c).await,
@@ -193,6 +199,19 @@ async fn route(c: &mut Ctx, m: &str, s: &[&str]) -> ApiResult<Response> {
         ("GET", ["admin", "projects", id, "parcels", "geojson"]) => parcels::geojson(c, id).await,
         ("POST", ["admin", "projects", id, "parcels", "import"]) => parcels::import(c, id).await,
         ("DELETE", ["admin", "parcels", id]) => parcels::archive(c, id).await,
+
+        // ---- quản trị: cao tầng
+        ("GET", ["admin", "highrise"]) => highrise::admin_list(c).await,
+        ("POST", ["admin", "highrise"]) => highrise::create(c).await,
+        ("GET", ["admin", "highrise", id]) => highrise::admin_get(c, id).await,
+        ("PATCH", ["admin", "highrise", id]) => highrise::update(c, id).await,
+        ("DELETE", ["admin", "highrise", id]) => highrise::delete(c, id).await,
+        ("POST", ["admin", "highrise", id, "units", "import"]) => highrise::import_units(c, id).await,
+        ("POST", ["admin", "highrise", id, "units", "delete"]) => highrise::delete_units(c, id).await,
+        ("POST", ["admin", "highrise", id, "images"]) => highrise::upload_image(c, id).await,
+        ("PATCH", ["admin", "highrise-units", id]) => highrise::update_unit(c, id).await,
+        ("PATCH", ["admin", "highrise-images", id]) => highrise::update_image(c, id).await,
+        ("DELETE", ["admin", "highrise-images", id]) => highrise::delete_image(c, id).await,
 
         // ---- quản trị: tin tức
         ("GET", ["admin", "news"]) => news::admin_list(c).await,

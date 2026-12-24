@@ -18,6 +18,7 @@ export function NewsTop() {
     <header className="pd-top">
       <a href="/" className="logo" title="Về trang chủ"><img src="/logo.png" alt="CUDA Home Land" width={161} height={40} /></a>
       <nav className="row" style={{ gap: 16 }}>
+        <Link href="/cao-tang" aria-current={cur('/cao-tang')}>Cao tầng</Link>
         <Link href="/tin-tuc" aria-current={cur('/tin-tuc')}>Tin tức</Link>
         <Link href="/tai-lieu" aria-current={cur('/tai-lieu')}>Kho tài liệu</Link>
         <Link href="/lien-he" aria-current={cur('/lien-he')}>Liên hệ</Link>

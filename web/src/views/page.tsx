@@ -303,7 +303,8 @@ export default function HomePage() {
         {/* Tải lại trang chủ hoàn toàn: bỏ dự án/sản phẩm đang chọn, về 2D và khung nhìn mặc định */}
         <a href="/" className="logo" title="Về trang chủ"><img src="/logo.png" alt="CUDA Home Land" width={161} height={40} /></a>
         <input className="search" placeholder="Tìm dự án / khu vực…" value={query} onChange={(e) => setQuery(e.target.value)} />
-        <a href="/tin-tuc">Tin tức</a>
+        <a href="/cao-tang">Cao tầng</a>
+        <a href="/tin-tuc" className="tb-next">Tin tức</a>
         <a href="/tai-lieu" className="tb-next">Kho tài liệu</a>
         <a href="/lien-he" className="tb-next">Liên hệ</a>
         <SocialLinksBar className="tb-social" />

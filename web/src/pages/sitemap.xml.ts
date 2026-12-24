@@ -10,6 +10,7 @@ export const GET: APIRoute = async ({ site }) => {
   const urls = [
     u('/', null, '1.0', 'daily'),
     u('/tin-tuc', news[0]?.publishedAt, '0.8', 'daily'),
+    u('/cao-tang', null, '0.8'),
     u('/tai-lieu', null, '0.6'),
     u('/lien-he', null, '0.5', 'monthly'),
     ...projects.filter((p) => p.code).map((p) => u(projectHref(p), null, '0.9', 'daily')),

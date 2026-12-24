@@ -33,6 +33,7 @@ export function SiteFooter() {
         <nav className="sf-col" aria-label="Khám phá">
           <h3>Khám phá</h3>
           <a href="/">Bản đồ dự án</a>
+          <Link href="/cao-tang">Cao tầng</Link>
           <Link href="/tin-tuc">Tin tức</Link>
           <Link href="/tai-lieu">Kho tài liệu</Link>
           <Link href="/lien-he">Liên hệ</Link>

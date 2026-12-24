@@ -10,7 +10,11 @@ const API = process.env.NEXT_PUBLIC_API_URL || '/api/v1';
  * Ô "Nhận tư vấn" ở cột bên bài viết: nút Gọi hotline, Nhắn Zalo (Quản trị → Cài đặt) + mẫu ngắn để lại họ tên, SĐT.
  * Dự án điền sẵn theo bài đang đọc; thông tin gửi về mục Liên hệ trong trang quản trị (như mẫu ở trang Liên hệ).
  */
-export function ConsultCard({ projects, articleTitle }: { projects: { id: string; name: string }[]; articleTitle: string }) {
+export function ConsultCard({ projects, articleTitle, message, title = 'Nhận tư vấn miễn phí', lead = 'Để lại SĐT nhận bảng giá / thông tin dự án' }: {
+  projects: { id: string; name: string }[]; articleTitle: string;
+  /** Lời nhắn gửi kèm (mặc định: “Nhận bảng giá / thông tin dự án – từ bài viết: …”) */
+  message?: string; title?: string; lead?: string;
+}) {
   const contact = useSiteSettings()?.contact;
   const hotline = contact?.hotline || DEFAULT_PHONE;
   const zalo = contact?.zalo || hotline;
@@ -35,7 +39,7 @@ export function ConsultCard({ projects, articleTitle }: { projects: { id: string
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           fullName, phone, website, email: null, projectId: projectId || null,
-          message: `Nhận bảng giá / thông tin dự án – từ bài viết: ${articleTitle}`.slice(0, 2000),
+          message: (message ?? `Nhận bảng giá / thông tin dự án – từ bài viết: ${articleTitle}`).slice(0, 2000),
         }),
       });
       const d = await r.json().catch(() => null);
@@ -51,7 +55,7 @@ export function ConsultCard({ projects, articleTitle }: { projects: { id: string
 
   return (
     <section className="art-card art-consult" aria-labelledby="consult-title">
-      <h3 id="consult-title">Nhận tư vấn miễn phí</h3>
+      <h3 id="consult-title">{title}</h3>
       {hotline && (
         <div className="consult-actions">
           <a className="consult-call" href={`tel:${phoneDigits(hotline)}`} onClick={(e) => callOrCopy(e, hotline, setNote)}>
@@ -71,7 +75,7 @@ export function ConsultCard({ projects, articleTitle }: { projects: { id: string
         </div>
       ) : (
         <form className="consult-form" onSubmit={submit} noValidate>
-          <p className="consult-lead">Để lại SĐT nhận bảng giá / thông tin dự án</p>
+          <p className="consult-lead">{lead}</p>
           {projects.length > 1 && (
             <select aria-label="Dự án quan tâm" value={projectId} onChange={(e) => setProjectId(e.target.value)}>
               {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}

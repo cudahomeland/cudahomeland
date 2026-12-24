@@ -1,0 +1,46 @@
+---
+import Base from '@/layouts/Base.astro';
+import SsrHeader from '@/partials/SsrHeader.astro';
+import Highrise from '@/islands/Highrise';
+import { apiGet, SITE_NAME } from '@/server/api';
+import type { HighriseBuilding } from '@/shared/types';
+
+type ListData = { projects: { id: string; name: string }[]; buildings: HighriseBuilding[] };
+const data = await apiGet<ListData>('/highrise');
+const buildings = data?.buildings ?? [];
+const fmt = (n: number) => (n >= 1e9 ? `${(n / 1e9).toLocaleString('vi-VN', { maximumFractionDigits: 2 })} tỷ` : `${Math.round(n / 1e6)} triệu`);
+const jsonLd = {
+  '@context': 'https://schema.org',
+  '@type': 'ItemList',
+  name: `Căn hộ cao tầng – ${SITE_NAME}`,
+  itemListElement: buildings.map((b, i) => ({
+    '@type': 'ListItem',
+    position: i + 1,
+    item: { '@type': 'ApartmentComplex', name: `${b.name} – ${b.projectName}`, numberOfAccommodationUnits: b.unitCount, url: new URL(`/cao-tang?toa=${b.id}`, Astro.site).href },
+  })),
+};
+Astro.response.headers.set('Cache-Control', 'public, max-age=60, s-maxage=300');
+---
+<Base title="Căn hộ cao tầng – bảng hàng 3D" description="Xem tòa chung cư 3D, mặt bằng từng tầng, diện tích thông thủy / tim tường, hướng và giá từng căn hộ. Chọn tòa → chọn tầng → chọn căn." jsonLd={jsonLd} noindex={!!Astro.url.search && !Astro.url.searchParams.get('toa')}>
+  <div id="ssr" class="ssr">
+    <SsrHeader />
+    <h1>Căn hộ cao tầng</h1>
+    <p>Bản đồ 3D các tòa chung cư: chọn tòa, chọn tầng để xem mặt bằng tầng, diện tích, hướng, giá và trạng thái từng căn hộ.</p>
+    <p class="ssr-loading">Đang tải bản đồ 3D…</p>
+    {(data?.projects ?? []).map((p) => (
+      <section>
+        <h2>{p.name}</h2>
+        <ul class="cards">
+          {buildings.filter((b) => b.projectId === p.id).map((b) => (
+            <li>
+              <h3><a href={`/cao-tang?toa=${b.id}`}>{b.name}</a></h3>
+              <p>{b.floors} tầng · {b.unitCount} căn · còn {b.availableCount} căn{b.priceFrom ? ` · giá từ ${fmt(b.priceFrom)}` : ''}</p>
+              {b.description && <p>{b.description.slice(0, 220)}</p>}
+            </li>
+          ))}
+        </ul>
+      </section>
+    ))}
+  </div>
+  <Highrise client:only="react" url={Astro.url.pathname + Astro.url.search} />
+</Base>

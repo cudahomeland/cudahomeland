@@ -1,0 +1,516 @@
+'use client';
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import maplibregl, { type GeoJSONSource, type Map as MlMap, type Marker } from 'maplibre-gl';
+import type { HighriseBuilding, HighriseBuildingDetail, HighriseImage, HighriseUnit } from '@/shared/types';
+import { bedroomsOf, floorPlansFor, layoutsFor, SALE_STATUS_LABEL } from '@/shared/types';
+import { baseStyle, applyBasemap, type Basemap } from '@/lib/imagery';
+import { geometryBBox } from '@/lib/property';
+import { axesOf, floorName, fmtM2, fmtUnitPrice, UNIT_STATUS_COLOR } from '@/lib/highrise';
+import { SocialLinksBar } from '@/components/Social';
+import { ConsultCard } from '@/components/ConsultCard';
+
+const API = process.env.NEXT_PUBLIC_API_URL || '/api/v1';
+const EMPTY = { type: 'FeatureCollection', features: [] } as const;
+type ListData = { projects: { id: string; name: string }[]; buildings: HighriseBuilding[] };
+
+const heightOf = (b: Pick<HighriseBuilding, 'floors' | 'floorHeight'>) => b.floors * b.floorHeight;
+const shortName = (b: HighriseBuilding) => b.name.replace(/^Tòa\s+/i, '');
+/** Nhãn ngắn trong cụm: cụm "B2.1 HH03", tòa "HH03A" → "A". */
+function chipName(b: HighriseBuilding, block: string | null) {
+  const s = shortName(b);
+  const t = block?.split(' ').pop();
+  return t && s.startsWith(t) && s.length > t.length ? s.slice(t.length).replace(/^[-. ]/, '') : s;
+}
+
+/** Tầng mở mặc định: tầng cao nhất còn căn đang mở bán, không có thì tầng ở đầu tiên trên khối đế. */
+function defaultFloor(d: HighriseBuildingDetail): number {
+  const avail = d.units.filter((u) => u.saleStatus === 'available').map((u) => u.floor);
+  if (avail.length) return Math.max(...avail);
+  const fl = d.units.map((u) => u.floor);
+  return fl.length ? Math.max(...fl) : Math.min(d.floors, d.podiumFloors + 1);
+}
+
+function setUrl(params: Record<string, string | null>) {
+  const u = new URL(window.location.href);
+  for (const [k, v] of Object.entries(params)) if (v) u.searchParams.set(k, v); else u.searchParams.delete(k);
+  window.history.replaceState(null, '', u.pathname + (u.search ? u.search : ''));
+}
+
+/** Trang Cao tầng: khối chung cư 3D trên bản đồ → chọn tòa → chọn tầng → mặt bằng + danh sách căn → chi tiết căn. */
+export default function HighrisePage() {
+  const [data, setData] = useState<ListData | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [selId, setSelId] = useState<string | null>(null);
+  const [detail, setDetail] = useState<HighriseBuildingDetail | null>(null);
+  const [floor, setFloor] = useState<number | null>(null);
+  const [unitId, setUnitId] = useState<string | null>(null);
+  const [typeFilter, setTypeFilter] = useState('');
+  const [onlyAvail, setOnlyAvail] = useState(false);
+  const [matrix, setMatrix] = useState(false);
+  const [zoomImg, setZoomImg] = useState<HighriseImage | null>(null);
+  const [basemap, setBasemap] = useState<Basemap>('satellite');
+  const [listOpen, setListOpen] = useState(true);
+  const initial = useRef<{ toa: string | null; tang: string | null; can: string | null } | null>(null);
+
+  // Đọc tham số link (?toa=…&tang=…&can=…) và tải danh sách tòa
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search);
+    initial.current = { toa: q.get('toa'), tang: q.get('tang'), can: q.get('can') };
+    fetch(`${API}/highrise`).then((r) => (r.ok ? r.json() : Promise.reject(new Error(`Lỗi ${r.status}`))))
+      .then((d: ListData) => {
+        setData(d);
+        const want = initial.current?.toa;
+        if (want && d.buildings.some((b) => b.id === want)) setSelId(want);
+      })
+      .catch(() => setError('Không tải được dữ liệu cao tầng. Vui lòng tải lại trang.'));
+  }, []);
+
+  // Tải chi tiết tòa đang chọn
+  useEffect(() => {
+    if (!selId) { setDetail(null); setFloor(null); setUnitId(null); return; }
+    let stop = false;
+    fetch(`${API}/highrise/buildings/${selId}`).then((r) => (r.ok ? r.json() : Promise.reject(new Error())))
+      .then((d: HighriseBuildingDetail) => {
+        if (stop) return;
+        setDetail(d);
+        const init = initial.current;
+        let f = defaultFloor(d);
+        let uid: string | null = null;
+        if (init && init.toa === d.id) {
+          const u = init.can ? d.units.find((x) => x.code.toLowerCase() === init.can!.toLowerCase()) : undefined;
+          if (u) { f = u.floor; uid = u.id; } else if (init.tang && Number(init.tang) >= 1 && Number(init.tang) <= d.floors) f = Number(init.tang);
+          initial.current = null;
+        }
+        setFloor(f);
+        setUnitId(uid);
+      })
+      .catch(() => !stop && setError('Không tải được thông tin tòa nhà.'));
+    return () => { stop = true; };
+  }, [selId]);
+
+  const unit = detail?.units.find((u) => u.id === unitId) ?? null;
+  useEffect(() => {
+    if (!data) return;
+    setUrl({ toa: selId, tang: selId && floor ? String(floor) : null, can: unit?.code ?? null });
+  }, [data, selId, floor, unit]);
+
+  const selectBuilding = useCallback((id: string | null) => {
+    setSelId(id); setUnitId(null); setMatrix(false); setTypeFilter(''); setOnlyAvail(false);
+    if (id) setListOpen(true);
+  }, []);
+
+  const buildings = data?.buildings ?? [];
+  const sel = buildings.find((b) => b.id === selId) ?? null;
+
+  return (
+    <div className="app hr-app">
+      <header className="topbar">
+        <a href="/" className="logo" title="Về trang chủ"><img src="/logo.png" alt="CUDA Home Land" width={161} height={40} /></a>
+        <a href="/" className="hr-top-first">Bản đồ dự án</a>
+        <a href="/cao-tang" className="tb-next" aria-current="page">Cao tầng</a>
+        <a href="/tin-tuc" className="tb-next">Tin tức</a>
+        <a href="/tai-lieu" className="tb-next">Kho tài liệu</a>
+        <a href="/lien-he" className="tb-next">Liên hệ</a>
+        <SocialLinksBar className="tb-social" />
+      </header>
+
+      <div className="hr-main">
+        <HighriseMap buildings={buildings} sel={sel} floor={floor} basemap={basemap} onSelect={selectBuilding} />
+
+        <div className="hr-basemap" role="group" aria-label="Nền bản đồ">
+          <button className={basemap === 'satellite' ? 'on' : ''} onClick={() => setBasemap('satellite')}>Vệ tinh</button>
+          <button className={basemap === 'streets' ? 'on' : ''} onClick={() => setBasemap('streets')}>Bản đồ</button>
+        </div>
+
+        <aside className={`hr-panel${listOpen ? '' : ' closed'}`} aria-label={detail ? `Tòa ${detail.name}` : 'Danh sách tòa'}>
+          <button type="button" className="hr-panel-toggle" onClick={() => setListOpen((x) => !x)} aria-expanded={listOpen}>
+            {listOpen ? '▾ Thu gọn' : detail ? `▴ ${detail.name} · ${floor ? `Tầng ${floor}` : ''}` : '▴ Danh sách tòa'}
+          </button>
+          {listOpen && (
+            <div className="hr-panel-body">
+              {error && <p className="alert error">{error}</p>}
+              {!data && !error && <p className="muted">Đang tải…</p>}
+              {data && !sel && <BuildingList data={data} onSelect={selectBuilding} />}
+              {sel && !detail && <p className="muted">Đang tải {sel.name}…</p>}
+              {sel && detail && detail.id === sel.id && floor !== null && (
+                <FloorPanel d={detail} floor={floor} setFloor={(f) => { setFloor(f); setUnitId(null); }} unitId={unitId} setUnit={setUnitId}
+                  typeFilter={typeFilter} setTypeFilter={setTypeFilter} onlyAvail={onlyAvail} setOnlyAvail={setOnlyAvail}
+                  onBack={() => selectBuilding(null)} onMatrix={() => setMatrix(true)} onZoom={setZoomImg} />
+              )}
+            </div>
+          )}
+        </aside>
+
+        {unit && detail && <UnitPanel d={detail} u={unit} onClose={() => setUnitId(null)} onZoom={setZoomImg} />}
+      </div>
+
+      {matrix && detail && <MatrixDialog d={detail} onClose={() => setMatrix(false)} onPick={(u) => { setFloor(u.floor); setUnitId(u.id); setMatrix(false); }} />}
+      {zoomImg && <ImageViewer img={zoomImg} onClose={() => setZoomImg(null)} />}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- Bản đồ 3D
+
+function HighriseMap({ buildings, sel, floor, basemap, onSelect }: {
+  buildings: HighriseBuilding[]; sel: HighriseBuilding | null; floor: number | null; basemap: Basemap; onSelect: (id: string) => void;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [map, setMap] = useState<MlMap | null>(null);
+  const onSelectRef = useRef(onSelect);
+  onSelectRef.current = onSelect;
+  const markers = useRef<Marker[]>([]);
+
+  useEffect(() => {
+    if (!ref.current) return;
+    const m = new maplibregl.Map({
+      container: ref.current, style: baseStyle('satellite'), center: [105.78, 20.95], zoom: 14, pitch: 55, bearing: -20, maxPitch: 75,
+      attributionControl: { compact: true },
+    });
+    m.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'top-right');
+    m.on('load', () => {
+      m.addSource('hr-all', { type: 'geojson', data: EMPTY as never, promoteId: 'id' });
+      m.addSource('hr-sel', { type: 'geojson', data: EMPTY as never });
+      m.addLayer({ id: 'hr-all', type: 'fill-extrusion', source: 'hr-all', paint: {
+        'fill-extrusion-color': ['case', ['boolean', ['feature-state', 'hover'], false], '#fde68a', ['>', ['get', 'avail'], 0], '#f1f5f9', '#cbd5e1'],
+        'fill-extrusion-height': ['get', 'h'], 'fill-extrusion-opacity': 0.92, 'fill-extrusion-vertical-gradient': true,
+      } });
+      m.addLayer({ id: 'hr-sel-solid', type: 'fill-extrusion', source: 'hr-sel', filter: ['!=', ['get', 'part'], 'above'], paint: {
+        'fill-extrusion-color': ['match', ['get', 'part'], 'slice', '#f0a530', '#86c79a'],
+        'fill-extrusion-base': ['get', 'base'], 'fill-extrusion-height': ['get', 'top'], 'fill-extrusion-opacity': 0.95,
+      } });
+      m.addLayer({ id: 'hr-sel-above', type: 'fill-extrusion', source: 'hr-sel', filter: ['==', ['get', 'part'], 'above'], paint: {
+        'fill-extrusion-color': '#e2e8f0', 'fill-extrusion-base': ['get', 'base'], 'fill-extrusion-height': ['get', 'top'], 'fill-extrusion-opacity': 0.35,
+      } });
+      let hovered: string | number | undefined;
+      m.on('mousemove', 'hr-all', (e) => {
+        const f = e.features?.[0];
+        if (hovered !== undefined) m.setFeatureState({ source: 'hr-all', id: hovered }, { hover: false });
+        hovered = f?.id;
+        if (hovered !== undefined) m.setFeatureState({ source: 'hr-all', id: hovered }, { hover: true });
+        m.getCanvas().style.cursor = 'pointer';
+      });
+      m.on('mouseleave', 'hr-all', () => {
+        if (hovered !== undefined) m.setFeatureState({ source: 'hr-all', id: hovered }, { hover: false });
+        hovered = undefined;
+        m.getCanvas().style.cursor = '';
+      });
+      m.on('click', 'hr-all', (e) => { const id = e.features?.[0]?.properties?.id; if (id) onSelectRef.current(String(id)); });
+      setMap(m);
+    });
+    return () => { markers.current.forEach((k) => k.remove()); m.remove(); setMap(null); };
+  }, []);
+
+  useEffect(() => { if (map) applyBasemap(map, basemap); }, [map, basemap]);
+
+  // Khối nhà + nhãn cụm tòa
+  const fitted = useRef(false);
+  useEffect(() => {
+    if (!map) return;
+    const withShape = buildings.filter((b) => b.footprint);
+    (map.getSource('hr-all') as GeoJSONSource).setData({
+      type: 'FeatureCollection',
+      features: withShape.filter((b) => b.id !== sel?.id).map((b) => ({ type: 'Feature', id: b.id, properties: { id: b.id, h: heightOf(b), avail: b.availableCount }, geometry: b.footprint as never })),
+    } as never);
+
+    markers.current.forEach((k) => k.remove());
+    markers.current = [];
+    const groups = new Map<string, HighriseBuilding[]>();
+    for (const b of withShape) {
+      const k = b.block || b.id;
+      groups.set(k, [...(groups.get(k) ?? []), b]);
+    }
+    for (const [k, list] of groups) {
+      const boxes = list.map((b) => geometryBBox(b.footprint)!).filter(Boolean);
+      const c: [number, number] = [(Math.min(...boxes.map((x) => x[0])) + Math.max(...boxes.map((x) => x[2]))) / 2, (Math.min(...boxes.map((x) => x[1])) + Math.max(...boxes.map((x) => x[3]))) / 2];
+      const el = document.createElement('div');
+      el.className = 'hr-label';
+      const head = document.createElement('div');
+      head.className = 'hr-label-head';
+      head.textContent = list.length > 1 || list[0].block ? (list[0].block ?? k) : list[0].name;
+      if (list.length > 1) { const n = document.createElement('small'); n.textContent = ` ${list.length} tòa`; head.appendChild(n); }
+      el.appendChild(head);
+      const chips = document.createElement('div');
+      chips.className = 'hr-label-chips';
+      for (const b of list) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.textContent = list.length > 1 ? chipName(b, list[0].block) : `Còn ${b.availableCount} căn`;
+        btn.title = `${b.name} · còn ${b.availableCount}/${b.unitCount} căn`;
+        if (b.id === sel?.id) btn.className = 'on';
+        btn.onclick = (e) => { e.stopPropagation(); onSelectRef.current(b.id); };
+        chips.appendChild(btn);
+      }
+      el.appendChild(chips);
+      const top = Math.max(...list.map(heightOf));
+      markers.current.push(new maplibregl.Marker({ element: el, anchor: 'bottom', offset: [0, -8] }).setLngLat(c).addTo(map));
+      el.dataset.h = String(top);
+    }
+
+    if (!fitted.current && withShape.length && !sel) {
+      const boxes = withShape.map((b) => geometryBBox(b.footprint)!);
+      map.fitBounds([[Math.min(...boxes.map((x) => x[0])), Math.min(...boxes.map((x) => x[1]))], [Math.max(...boxes.map((x) => x[2])), Math.max(...boxes.map((x) => x[3]))]],
+        { padding: { top: 80, bottom: 80, left: window.innerWidth > 900 ? 420 : 40, right: 60 }, maxZoom: 17, pitch: 55, bearing: -20, duration: 0 });
+      fitted.current = true;
+    }
+  }, [map, buildings, sel]);
+
+  // Tòa đang chọn: tách thành phần dưới, lát tầng đang xem (cam), phần trên (trong suốt)
+  useEffect(() => {
+    if (!map) return;
+    const src = map.getSource('hr-sel') as GeoJSONSource;
+    if (!sel?.footprint) { src.setData(EMPTY as never); return; }
+    const fh = sel.floorHeight;
+    const total = heightOf(sel);
+    const g = sel.footprint as never;
+    const feats = floor
+      ? [
+        { part: 'below', base: 0, top: (floor - 1) * fh },
+        { part: 'slice', base: (floor - 1) * fh, top: floor * fh },
+        { part: 'above', base: floor * fh, top: total },
+      ].filter((p) => p.top > p.base)
+      : [{ part: 'below', base: 0, top: total }];
+    src.setData({ type: 'FeatureCollection', features: feats.map((p) => ({ type: 'Feature', properties: p, geometry: g })) } as never);
+  }, [map, sel, floor]);
+
+  // Bay tới tòa khi chọn
+  useEffect(() => {
+    if (!map || !sel?.footprint) return;
+    const b = geometryBBox(sel.footprint)!;
+    const wide = window.innerWidth > 900;
+    map.fitBounds([[b[0], b[1]], [b[2], b[3]]], {
+      padding: wide ? { top: 140, bottom: 140, left: 460, right: 120 } : { top: 60, bottom: Math.round(window.innerHeight * 0.5), left: 40, right: 40 },
+      maxZoom: 18, pitch: 60, bearing: map.getBearing(), duration: 1200,
+    });
+  }, [map, sel?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  return <div ref={ref} className="hr-map" />;
+}
+
+// ---------------------------------------------------------------- Danh sách tòa
+
+function BuildingList({ data, onSelect }: { data: ListData; onSelect: (id: string) => void }) {
+  if (!data.buildings.length) {
+    return (
+      <div className="hr-empty">
+        <h1>Căn hộ cao tầng</h1>
+        <p>Các tòa chung cư đang được cập nhật. Vui lòng quay lại sau hoặc liên hệ để nhận bảng hàng mới nhất.</p>
+        <a className="btn primary" href="/lien-he">Liên hệ tư vấn</a>
+      </div>
+    );
+  }
+  return (
+    <div className="hr-list">
+      <h1>Căn hộ cao tầng</h1>
+      <p className="muted small">Bấm vào tòa trên bản đồ hoặc trong danh sách → chọn tầng → chọn căn để xem mặt bằng, diện tích, giá.</p>
+      {data.projects.map((p) => (
+        <section key={p.id}>
+          <h2>{p.name}</h2>
+          {data.buildings.filter((b) => b.projectId === p.id).map((b) => (
+            <button key={b.id} type="button" className="hr-bcard" onClick={() => onSelect(b.id)}>
+              <span className="hr-bcard-ico" aria-hidden>🏢</span>
+              <span className="hr-bcard-text">
+                <b>{b.name}</b>
+                <small>{b.floors} tầng{b.block ? ` · ${b.block}` : ''}</small>
+              </span>
+              <span className="hr-bcard-stat">
+                <b>Còn {b.availableCount}</b><small>/{b.unitCount} căn</small>
+                {b.priceFrom ? <em>từ {fmtUnitPrice(b.priceFrom)}</em> : null}
+              </span>
+            </button>
+          ))}
+        </section>
+      ))}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- Tầng: mặt bằng + danh sách căn
+
+function FloorPanel({ d, floor, setFloor, unitId, setUnit, typeFilter, setTypeFilter, onlyAvail, setOnlyAvail, onBack, onMatrix, onZoom }: {
+  d: HighriseBuildingDetail; floor: number; setFloor: (f: number) => void; unitId: string | null; setUnit: (id: string) => void;
+  typeFilter: string; setTypeFilter: (t: string) => void; onlyAvail: boolean; setOnlyAvail: (b: boolean) => void;
+  onBack: () => void; onMatrix: () => void; onZoom: (i: HighriseImage) => void;
+}) {
+  const floors = useMemo(() => Array.from({ length: d.floors }, (_, i) => d.floors - i), [d.floors]);
+  const onFloor = d.units.filter((u) => u.floor === floor).sort((a, b) => a.axis.localeCompare(b.axis, 'vi', { numeric: true }));
+  const types = [...new Set(onFloor.map((u) => u.unitType).filter(Boolean) as string[])].sort((a, b) => (bedroomsOf(a) ?? 9) - (bedroomsOf(b) ?? 9) || a.localeCompare(b));
+  const shown = onFloor.filter((u) => (!typeFilter || u.unitType === typeFilter) && (!onlyAvail || u.saleStatus === 'available'));
+  const avail = onFloor.filter((u) => u.saleStatus === 'available').length;
+  const plan = floorPlansFor(d.images, floor)[0];
+  const step = (k: number) => { const f = floor + k; if (f >= 1 && f <= d.floors) setFloor(f); };
+
+  return (
+    <div className="hr-floor">
+      <div className="hr-crumb">
+        <button type="button" className="link" onClick={onBack}>← Các tòa</button>
+        <span className="muted">{d.projectName}</span>
+      </div>
+      <h1 className="hr-bname">{d.name} <small>{d.floors} tầng · {d.unitCount} căn</small></h1>
+
+      <div className="hr-floor-nav">
+        <button type="button" onClick={() => step(-1)} disabled={floor <= 1} aria-label="Xuống tầng dưới">▼</button>
+        <select value={floor} onChange={(e) => setFloor(Number(e.target.value))} aria-label="Chọn tầng">
+          {floors.map((f) => {
+            const n = d.units.filter((u) => u.floor === f && u.saleStatus === 'available').length;
+            return <option key={f} value={f}>{floorName(f, d.podiumFloors)}{n ? ` · còn ${n}` : ''}</option>;
+          })}
+        </select>
+        <button type="button" onClick={() => step(1)} disabled={floor >= d.floors} aria-label="Lên tầng trên">▲</button>
+        <button type="button" className="hr-matrix-btn" onClick={onMatrix} title="Bảng hàng cả tòa">▦ Bảng hàng</button>
+      </div>
+
+      {plan && (
+        <button type="button" className="hr-plan" onClick={() => onZoom(plan)} title="Bấm để xem lớn">
+          <img src={plan.thumbUrl} alt={plan.title ?? `Mặt bằng tầng ${floor}`} loading="lazy" />
+          <span>🔍 {plan.title || 'Mặt bằng tầng'}</span>
+        </button>
+      )}
+
+      {onFloor.length === 0 ? (
+        <p className="muted small">{floor <= d.podiumFloors ? 'Tầng đế thương mại – dịch vụ.' : 'Tầng này chưa có thông tin căn hộ.'}</p>
+      ) : (
+        <>
+          <div className="hr-floor-sum"><b>Còn {avail} căn</b> <span className="muted">/ {onFloor.length} căn tầng {floor}</span></div>
+          <div className="hr-chips" role="group" aria-label="Lọc loại căn">
+            <button type="button" className={!typeFilter ? 'on' : ''} onClick={() => setTypeFilter('')}>Tất cả</button>
+            {types.map((t) => <button key={t} type="button" className={typeFilter === t ? 'on' : ''} onClick={() => setTypeFilter(t)}>{t}</button>)}
+            <label className="hr-only"><input type="checkbox" checked={onlyAvail} onChange={(e) => setOnlyAvail(e.target.checked)} /> Đang mở bán</label>
+          </div>
+          <ul className="hr-units">
+            {shown.map((u) => (
+              <li key={u.id}>
+                <button type="button" className={`hr-unit${u.id === unitId ? ' on' : ''}${u.saleStatus !== 'available' ? ' off' : ''}`} onClick={() => setUnit(u.id)}>
+                  <span className="hr-unit-axis">{u.axis}</span>
+                  <span className="hr-unit-main">
+                    <b>{u.code} <i style={{ background: UNIT_STATUS_COLOR[u.saleStatus] }} title={SALE_STATUS_LABEL[u.saleStatus]} /></b>
+                    <small>{[u.unitType, fmtM2(u.areaNet), u.direction].filter((x) => x && x !== '—').join(' · ')}</small>
+                  </span>
+                  <span className="hr-unit-price">{u.saleStatus === 'sold' ? 'Đã bán' : fmtUnitPrice(u.price)}</span>
+                </button>
+              </li>
+            ))}
+            {shown.length === 0 && <li className="muted small">Không có căn phù hợp bộ lọc.</li>}
+          </ul>
+        </>
+      )}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- Chi tiết căn
+
+function UnitPanel({ d, u, onClose, onZoom }: { d: HighriseBuildingDetail; u: HighriseUnit; onClose: () => void; onZoom: (i: HighriseImage) => void }) {
+  const layouts = layoutsFor(d.images, u);
+  const plan = floorPlansFor(d.images, u.floor)[0];
+  const perM2 = u.price && u.areaNet ? u.price / u.areaNet : null;
+  const [copied, setCopied] = useState(false);
+  const share = async () => {
+    const url = window.location.href;
+    try {
+      if (navigator.share) await navigator.share({ title: `Căn ${u.code} – ${d.name}`, url });
+      else { await navigator.clipboard.writeText(url); setCopied(true); setTimeout(() => setCopied(false), 2000); }
+    } catch { /* người dùng huỷ */ }
+  };
+  return (
+    <section className="hr-unit-panel" aria-label={`Căn ${u.code}`}>
+      <header>
+        <div>
+          <h2>{u.code} {u.unitType && <small>{u.unitType}</small>}</h2>
+          <p className="muted small">{floorName(u.floor, d.podiumFloors)} · Trục {u.axis} · {d.name}</p>
+        </div>
+        <button type="button" className="hr-x" onClick={onClose} aria-label="Đóng">✕</button>
+      </header>
+      <div className="hr-unit-body">
+        <div className="hr-price-row">
+          <span className="hr-price">{u.saleStatus === 'sold' ? 'Đã bán' : fmtUnitPrice(u.price)}</span>
+          <span className="hr-status" style={{ background: UNIT_STATUS_COLOR[u.saleStatus] }}>{SALE_STATUS_LABEL[u.saleStatus]}</span>
+        </div>
+        <dl className="hr-facts">
+          <div><dt>Loại căn</dt><dd>{u.unitType ?? '—'}</dd></div>
+          <div><dt>DT thông thủy</dt><dd>{fmtM2(u.areaNet)}</dd></div>
+          <div><dt>DT tim tường</dt><dd>{fmtM2(u.areaGross)}</dd></div>
+          <div><dt>Hướng</dt><dd>{u.direction ?? '—'}</dd></div>
+          {u.view && <div className="wide"><dt>View</dt><dd>{u.view}</dd></div>}
+          {perM2 && <div><dt>Đơn giá</dt><dd>{(perM2 / 1e6).toLocaleString('vi-VN', { maximumFractionDigits: 1 })} tr/m²</dd></div>}
+        </dl>
+        {layouts.map((i) => (
+          <button key={i.id} type="button" className="hr-plan" onClick={() => onZoom(i)}>
+            <img src={i.thumbUrl} alt={i.title ?? `Layout căn ${u.code}`} loading="lazy" />
+            <span>🔍 {i.title || 'Layout căn hộ'}</span>
+          </button>
+        ))}
+        {!layouts.length && plan && (
+          <button type="button" className="hr-plan" onClick={() => onZoom(plan)}>
+            <img src={plan.thumbUrl} alt={plan.title ?? 'Mặt bằng tầng'} loading="lazy" />
+            <span>🔍 Mặt bằng tầng {u.floor} – căn trục {u.axis}</span>
+          </button>
+        )}
+        <button type="button" className="btn small ghost hr-share" onClick={share}>{copied ? '✓ Đã sao chép link' : '🔗 Chia sẻ căn này'}</button>
+        <ConsultCard key={u.id} projects={[{ id: d.projectId, name: d.projectName }]} articleTitle={u.code}
+          title="Nhận tư vấn căn này" lead={`Để lại SĐT nhận báo giá căn ${u.code}`}
+          message={`Quan tâm căn ${u.code} (${d.name}, tầng ${u.floor}, ${u.unitType ?? ''} ${u.areaNet ? `${u.areaNet} m²` : ''}) – từ trang Cao tầng`} />
+      </div>
+    </section>
+  );
+}
+
+// ---------------------------------------------------------------- Bảng hàng cả tòa
+
+function MatrixDialog({ d, onClose, onPick }: { d: HighriseBuildingDetail; onClose: () => void; onPick: (u: HighriseUnit) => void }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => { if (!ref.current?.open) ref.current?.showModal(); }, []);
+  const axes = axesOf(d.units);
+  const byKey = new Map(d.units.map((u) => [`${u.floor}|${u.axis}`, u]));
+  const floors = [...new Set(d.units.map((u) => u.floor))].sort((a, b) => b - a);
+  const counts: Record<string, number> = {};
+  for (const u of d.units) counts[u.saleStatus] = (counts[u.saleStatus] ?? 0) + 1;
+  return (
+    <dialog ref={ref} className="hr-matrix-dialog" aria-label={`Bảng hàng ${d.name}`} onCancel={(e) => { e.preventDefault(); onClose(); }} onClick={(e) => e.target === ref.current && onClose()}>
+      <header>
+        <h2>Bảng hàng {d.name}</h2>
+        <button type="button" className="hr-x" onClick={onClose} aria-label="Đóng">✕</button>
+      </header>
+      <div className="hr-legend">
+        {Object.entries(counts).map(([s, n]) => <span key={s}><i style={{ background: UNIT_STATUS_COLOR[s] }} />{SALE_STATUS_LABEL[s as HighriseUnit['saleStatus']]} ({n})</span>)}
+      </div>
+      <div className="hr-matrix-wrap">
+        <table className="hr-matrix">
+          <thead><tr><th>Tầng</th>{axes.map((a) => <th key={a}>{a}</th>)}</tr></thead>
+          <tbody>
+            {floors.map((f) => (
+              <tr key={f}>
+                <th>{f}</th>
+                {axes.map((a) => {
+                  const u = byKey.get(`${f}|${a}`);
+                  return (
+                    <td key={a}>
+                      {u && (
+                        <button type="button" className="hr-cell" style={{ background: UNIT_STATUS_COLOR[u.saleStatus] }} onClick={() => onPick(u)}
+                          title={`${u.code} · ${u.unitType ?? ''} · ${fmtM2(u.areaNet)} · ${SALE_STATUS_LABEL[u.saleStatus]}`}>
+                          <b>{u.unitType ?? u.axis}</b><small>{u.saleStatus === 'sold' ? 'Đã bán' : u.price ? fmtUnitPrice(u.price) : fmtM2(u.areaNet)}</small>
+                        </button>
+                      )}
+                    </td>
+                  );
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </dialog>
+  );
+}
+
+function ImageViewer({ img, onClose }: { img: HighriseImage; onClose: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => { if (!ref.current?.open) ref.current?.showModal(); }, []);
+  return (
+    <dialog ref={ref} className="hr-viewer" aria-label={img.title ?? 'Ảnh'} onCancel={(e) => { e.preventDefault(); onClose(); }} onClick={onClose}>
+      <img src={img.url} alt={img.title ?? ''} />
+      <p>{img.title} <span className="muted">· Bấm để đóng</span></p>
+    </dialog>
+  );
+}

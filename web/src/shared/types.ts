@@ -937,3 +937,89 @@ export interface AdminDocument extends DocumentSummary {
   authorName: string | null;
   createdAt: string;
 }
+
+// ---------------------------------------------------------------- Cao tầng (chung cư)
+
+export interface HighriseUnit {
+  id: string;
+  floor: number;
+  /** Trục căn, VD "01", "05A" */
+  axis: string;
+  code: string;
+  /** Loại căn, VD "2N2VS" */
+  unitType: string | null;
+  /** Diện tích thông thủy (m²) */
+  areaNet: number | null;
+  /** Diện tích tim tường (m²) */
+  areaGross: number | null;
+  direction: string | null;
+  view: string | null;
+  /** null khi giá không công khai (trang công khai) */
+  price: number | null;
+  pricePublic: boolean;
+  saleStatus: SaleStatus;
+  note?: string | null;
+  updatedAt?: string;
+}
+
+export interface HighriseImage {
+  id: string;
+  /** floor = mặt bằng tầng, layout = layout căn */
+  kind: 'floor' | 'layout';
+  title: string | null;
+  floorFrom: number | null;
+  floorTo: number | null;
+  axes: string[];
+  width: number | null;
+  height: number | null;
+  sortOrder: number;
+  url: string;
+  thumbUrl: string;
+}
+
+export interface HighriseBuilding {
+  id: string;
+  projectId: string;
+  projectName: string;
+  code: string;
+  name: string;
+  /** Cụm tòa (gom nhãn trên bản đồ), VD "B2.1 HH03" */
+  block: string | null;
+  floors: number;
+  podiumFloors: number;
+  floorHeight: number;
+  footprint: GeoJsonGeometry | null;
+  description: string | null;
+  status: 'draft' | 'published';
+  sortOrder: number | null;
+  unitCount: number;
+  availableCount: number;
+  priceFrom: number | null;
+  updatedAt: string;
+}
+
+export interface HighriseBuildingDetail extends HighriseBuilding {
+  units: HighriseUnit[];
+  images: HighriseImage[];
+}
+
+/** Ảnh mặt bằng của một tầng: ảnh "floor" có phạm vi tầng chứa tầng đó (phạm vi hẹp nhất trước). */
+export function floorPlansFor(images: HighriseImage[], floor: number): HighriseImage[] {
+  return images
+    .filter((i) => i.kind === 'floor' && i.floorFrom != null && i.floorTo != null && floor >= i.floorFrom && floor <= i.floorTo)
+    .sort((a, b) => (a.floorTo! - a.floorFrom!) - (b.floorTo! - b.floorFrom!) || a.sortOrder - b.sortOrder);
+}
+
+/** Ảnh layout của một căn: theo trục (và tầng nếu ảnh có giới hạn tầng). */
+export function layoutsFor(images: HighriseImage[], u: Pick<HighriseUnit, 'axis' | 'floor'>): HighriseImage[] {
+  return images.filter((i) => i.kind === 'layout' && i.axes.includes(u.axis)
+    && (i.floorFrom == null || u.floor >= i.floorFrom) && (i.floorTo == null || u.floor <= i.floorTo));
+}
+
+/** "2N2VS" → 2 phòng ngủ (dùng cho bộ lọc); "Studio"/"ST" → 0. */
+export function bedroomsOf(unitType: string | null): number | null {
+  if (!unitType) return null;
+  if (/^(studio|st)\b/i.test(unitType.trim())) return 0;
+  const m = unitType.match(/(\d+)\s*(N|PN|BR)/i);
+  return m ? Number(m[1]) : null;
+}

@@ -89,6 +89,16 @@ export async function prepareUpload(path: string, form: FormData): Promise<void>
     return;
   }
 
+  // Cao tầng – mặt bằng tầng / layout căn: giữ nét chữ số trên bản vẽ (≤ 3200 px) + ảnh nhỏ ≤ 480 px
+  if (/^\/admin\/highrise\/[^/]+\/images$/.test(path) && isImage(file)) {
+    let display = await fit(file, 3200, 'image/webp', 0.88, '#ffffff');
+    let thumb = await fit(file, 480, 'image/webp', 0.8, '#ffffff');
+    if (!webpOk(display)) { display = await fit(file, 3200, 'image/jpeg', 0.88, '#ffffff'); thumb = await fit(file, 480, 'image/jpeg', 0.8, '#ffffff'); }
+    form.set('file', display, display.type === 'image/webp' ? 'plan.webp' : 'plan.jpg');
+    form.set('thumb', thumb, thumb.type === 'image/webp' ? 'thumb.webp' : 'thumb.jpg');
+    return;
+  }
+
   // Ảnh chân dung: vuông 400×400 (cắt giữa), JPEG
   if (/^\/admin\/users\/[^/]+\/avatar$/.test(path) && isImage(file)) {
     form.set('file', await cover(file, 400, 400, 'image/jpeg', 0.85), 'avatar.jpg');
