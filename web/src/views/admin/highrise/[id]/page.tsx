@@ -25,7 +25,6 @@ export default function AdminHighriseBuildingPage() {
   const [b, setB] = useState<HighriseBuildingDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [placeReq, setPlaceReq] = useState<{ id: string; n: number } | null>(null);
 
   const load = useCallback(async () => {
     try { const d = await api<HighriseBuildingDetail>(`/admin/highrise/${id}`); setB(d); return d; } catch (e) { setError((e as Error).message); return null; }
@@ -72,9 +71,9 @@ export default function AdminHighriseBuildingPage() {
       {notice && <p className="alert ok">{notice}</p>}
 
       <InfoCard b={b} canEdit={canEdit} onSaved={(msg) => run(async () => msg)} onError={setError} />
-      <FootprintCard b={b} canEdit={canEdit} reload={load} pick={placeReq} onSave={(g) => run(async () => { await api(`/admin/highrise/${id}`, { method: 'PATCH', body: { footprint: g } }); return g ? 'Đã lưu ranh khối nhà.' : 'Đã xoá ranh khối nhà.'; })} />
+      <FootprintCard b={b} canEdit={canEdit} reload={load} onSave={(g) => run(async () => { await api(`/admin/highrise/${id}`, { method: 'PATCH', body: { footprint: g } }); return g ? 'Đã lưu ranh khối nhà.' : 'Đã xoá ranh khối nhà.'; })} />
       <UnitsCard b={b} canEdit={canEdit} reload={load} run={run} />
-      <ImagesCard b={b} canEdit={canEdit} run={run} onPlace={(imgId) => setPlaceReq({ id: imgId, n: Date.now() })} />
+      <ImagesCard b={b} canEdit={canEdit} run={run} />
     </div>
   );
 }
@@ -121,9 +120,8 @@ function InfoCard({ b, canEdit, onSaved, onError }: { b: HighriseBuilding; canEd
 
 // ---------------------------------------------------------------- Ranh khối nhà (vẽ trên bản đồ)
 
-function FootprintCard({ b, canEdit, onSave, reload, pick }: { b: HighriseBuildingDetail; canEdit: boolean; onSave: (g: GeoJsonGeometry | null) => void; reload: () => Promise<unknown>; pick: { id: string; n: number } | null }) {
+function FootprintCard({ b, canEdit, onSave, reload }: { b: HighriseBuildingDetail; canEdit: boolean; onSave: (g: GeoJsonGeometry | null) => void; reload: () => Promise<unknown> }) {
   const ref = useRef<HTMLDivElement>(null);
-  const cardRef = useRef<HTMLElement>(null);
   const [map, setMap] = useState<MlMap | null>(null);
   const [drawing, setDrawing] = useState(false);
   const draw = useBoundaryDraw(map, drawing);
@@ -138,13 +136,6 @@ function FootprintCard({ b, canEdit, onSave, reload, pick }: { b: HighriseBuildi
   const [msg, setMsg] = useState<string | null>(null);
   const aspect = ov?.width && ov?.height ? ov.height / ov.width : 0.6;
   const dirty = !!ov && !!pl && JSON.stringify(pl) !== JSON.stringify(ov.placement ?? null);
-  const unplaced = plans.filter((i) => !i.placement);
-  // Bấm "Đặt trên bản đồ" ở mục ảnh → chọn ảnh đó làm nền và cuộn lên bản đồ
-  useEffect(() => {
-    if (!pick) return;
-    setOvId(pick.id); setMsg(null);
-    cardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  }, [pick]);
 
   useEffect(() => {
     api<HighriseBuilding[]>(`/admin/highrise?projectId=${b.projectId}`).then((xs) => setOthers(xs.filter((x) => x.id !== b.id && x.footprint))).catch(() => undefined);
@@ -269,22 +260,15 @@ function FootprintCard({ b, canEdit, onSave, reload, pick }: { b: HighriseBuildi
   };
   const save = () => {
     if (draw.points.length < 3) return;
-    if (dirty) void savePlacement(); // đang căn ảnh mà chưa lưu → lưu luôn vị trí ảnh cùng ranh
     onSave({ type: 'Polygon', coordinates: [[...draw.points, draw.points[0]]] } as GeoJsonGeometry);
     setDrawing(false);
     if (!ov) map?.easeTo({ pitch: 45, duration: 300 });
   };
 
   return (
-    <section className="card" ref={cardRef}>
+    <section className="card">
       <h2>Ranh khối nhà trên bản đồ</h2>
       <p className="muted small">Vẽ đường bao mặt bằng tòa nhà trên ảnh vệ tinh. Trang Cao tầng dựng khối 3D cao <b>{b.floors} tầng × {String(b.floorHeight).replace('.', ',')} m</b> từ ranh này. Các tòa khác của dự án hiện màu xám.</p>
-      {canEdit && unplaced.length > 0 && (
-        <p className="alert warn small" style={{ margin: '0 0 8px' }}>
-          ⚠ {unplaced.length} ảnh mặt bằng <b>chưa đặt vị trí trên bản đồ</b> ({unplaced.map((i) => i.title || 'Mặt bằng').join(', ')}) nên <b>chưa hiện lên sàn tầng trong khối 3D</b>.
-          Chọn ảnh ở ô dưới → căn cho khớp ảnh vệ tinh → bấm <b>Lưu vị trí ảnh</b>.
-        </p>
-      )}
       {canEdit && (
         <div className="hr-ov-bar">
           <label className="inline">Ảnh mặt bằng làm nền
@@ -525,7 +509,7 @@ function UnitDialog({ u, b, full, onClose, onSaved }: { u: HighriseUnit; b: High
 
 // ---------------------------------------------------------------- Ảnh mặt bằng tầng / layout căn
 
-function ImagesCard({ b, canEdit, run, onPlace }: { b: HighriseBuildingDetail; canEdit: boolean; run: (fn: () => Promise<string | void>) => void; onPlace: (id: string) => void }) {
+function ImagesCard({ b, canEdit, run }: { b: HighriseBuildingDetail; canEdit: boolean; run: (fn: () => Promise<string | void>) => void }) {
   const [v, setV] = useState({ kind: 'floor' as 'floor' | 'layout', title: '', floorFrom: '', floorTo: '', axes: '' });
   const [files, setFiles] = useState<File[]>([]);
   const [progress, setProgress] = useState<string | null>(null);
@@ -577,7 +561,7 @@ function ImagesCard({ b, canEdit, run, onPlace }: { b: HighriseBuildingDetail; c
         <div key={title as string}>
           <h3 className="hr-img-h">{title as string}</h3>
           <div className="hr-img-grid">
-            {(list as HighriseImage[]).map((i) => <ImageTile key={i.id} i={i} b={b} canEdit={canEdit} run={run} onPlace={onPlace} />)}
+            {(list as HighriseImage[]).map((i) => <ImageTile key={i.id} i={i} b={b} canEdit={canEdit} run={run} />)}
           </div>
         </div>
       ))}
@@ -585,7 +569,7 @@ function ImagesCard({ b, canEdit, run, onPlace }: { b: HighriseBuildingDetail; c
   );
 }
 
-function ImageTile({ i, b, canEdit, run, onPlace }: { i: HighriseImage; b: HighriseBuilding; canEdit: boolean; run: (fn: () => Promise<string | void>) => void; onPlace: (id: string) => void }) {
+function ImageTile({ i, b, canEdit, run }: { i: HighriseImage; b: HighriseBuilding; canEdit: boolean; run: (fn: () => Promise<string | void>) => void }) {
   const [edit, setEdit] = useState(false);
   const [v, setV] = useState({ title: i.title ?? '', floorFrom: i.floorFrom ? String(i.floorFrom) : '', floorTo: i.floorTo ? String(i.floorTo) : '', axes: i.axes.join(', ') });
   const range = i.floorFrom ? (i.floorFrom === i.floorTo ? `Tầng ${i.floorFrom}` : `Tầng ${i.floorFrom}–${i.floorTo}`) : 'Mọi tầng';
@@ -596,10 +580,6 @@ function ImageTile({ i, b, canEdit, run, onPlace }: { i: HighriseImage; b: Highr
         <figcaption>
           <b>{i.title || (i.kind === 'floor' ? 'Mặt bằng' : 'Layout')}</b>
           <small>{range}{i.kind === 'layout' ? ` · trục ${i.axes.join(', ')}` : ''}</small>
-          {i.kind === 'floor' && (i.placement
-            ? <small className="hr-img-ok">📍 Đã đặt trên bản đồ · hiện trên sàn 3D</small>
-            : <small className="hr-img-warn">⚠ Chưa đặt trên bản đồ · chưa hiện trên sàn 3D</small>)}
-          {canEdit && i.kind === 'floor' && <button className="btn small" onClick={() => onPlace(i.id)}>{i.placement ? '📍 Chỉnh vị trí trên bản đồ' : '📍 Đặt trên bản đồ'}</button>}
           {canEdit && (
             <span className="row" style={{ gap: 6 }}>
               <button className="link" onClick={() => setEdit(true)}>Sửa</button>

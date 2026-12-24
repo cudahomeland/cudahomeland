@@ -170,10 +170,7 @@ test('quản trị: tạo tòa, nhập file CSV, sửa giá một căn, đăng',
   const bid = page.url().split('/').pop()!;
   await ok(admin.post(`${P}/admin/highrise/${bid}/images`, { multipart: { kind: 'floor', title: 'MB điển hình', floorFrom: '5', floorTo: '6', file: { name: 'mb.png', mimeType: 'image/png', buffer: plan } } }), 201);
   await page.reload();
-  await expect(page.getByText('chưa đặt vị trí trên bản đồ')).toBeVisible();
-  await expect(page.locator('.hr-img-warn')).toBeVisible();
-  await page.getByRole('button', { name: '📍 Đặt trên bản đồ' }).click();
-  await expect(page.getByLabel('Ảnh mặt bằng làm nền')).toHaveValue(/[0-9a-f-]{36}/);
+  await page.getByLabel('Ảnh mặt bằng làm nền').selectOption({ label: 'MB điển hình (tầng 5–6)' });
   await expect(page.locator('.hr-ov-handle.move')).toBeVisible();
   await expect(page.locator('.hr-ov-handle.rot')).toBeVisible();
   const before = await page.locator('.hr-ov-handle.rot').boundingBox();
@@ -187,8 +184,6 @@ test('quản trị: tạo tòa, nhập file CSV, sửa giá một căn, đăng',
   await page.mouse.up();
   await page.getByRole('button', { name: 'Lưu vị trí ảnh' }).click();
   await expect(page.getByText('Đã lưu vị trí ảnh.')).toBeVisible();
-  await expect(page.locator('.hr-img-ok')).toBeVisible();
-  await expect(page.getByText('chưa đặt vị trí trên bản đồ')).toHaveCount(0);
   const d = await ok(admin.get(`${P}/admin/highrise/${bid}`));
   const placed = d.images.find((i: { title: string }) => i.title === 'MB điển hình').placement;
   expect(placed.rotation).toBe(15);
