@@ -233,6 +233,7 @@ function buildTower(t: Tower, L: Local, m: Mats, floor: number | null, hover: bo
   const add = (g: THREE.BufferGeometry, mat: THREE.Material, line = false) => {
     const o = line ? new THREE.LineSegments(g, mat) : new THREE.Mesh(g, mat);
     o.frustumCulled = false;
+    o.userData.towerId = t.id;
     grp.add(o);
   };
   if (P > 0 && Math.min(P, solid) > 0) add(walls(rings, 0, Math.min(P, solid) * fh, fh), m.podium);
@@ -271,6 +272,9 @@ export class HighriseLayer implements CustomLayerInterface {
   private root = new THREE.Group();
   private local: Local | null = null;
   private mats?: Mats;
+  private hoverGrp = new THREE.Group();
+  private hoverKey = '';
+  private hoverMat = new THREE.MeshBasicMaterial({ color: '#38bdf8', transparent: true, opacity: 0.7, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 });
   private labels: { el: HTMLElement; lngLat: Pt; z: number }[] = [];
   private state: { towers: Tower[]; sel: string | null; floor: number | null; hover: string | null; plan: FloorPlan | null } = { towers: [], sel: null, floor: null, hover: null, plan: null };
   private planTex: { url: string; tex: THREE.Texture | null; mat: THREE.Material | null } | null = null;
@@ -284,6 +288,7 @@ export class HighriseLayer implements CustomLayerInterface {
     const sun = new THREE.DirectionalLight('#fff3dc', 2.4); sun.position.set(-120, -150, 170); this.scene.add(sun);
     const fill = new THREE.DirectionalLight('#dfe8ff', 0.45); fill.position.set(150, 60, 80); this.scene.add(fill);
     this.scene.add(this.root);
+    this.scene.add(this.hoverGrp);
     this.rebuild();
   }
 
@@ -318,6 +323,42 @@ export class HighriseLayer implements CustomLayerInterface {
   }
   /** Nhãn HTML neo trên đỉnh tòa: vị trí tính lại mỗi khung hình theo góc nhìn 3D. */
   setLabels(labels: { el: HTMLElement; lngLat: Pt; z: number }[]) { this.labels = labels; this.map?.triggerRepaint(); }
+  /** Bấm / rê chuột: tia từ điểm màn hình (px CSS) → tòa và tầng trúng (theo cao độ điểm chạm). */
+  pick(px: number, py: number): { id: string; floor: number } | null {
+    if (!this.map || !this.root.children.length) return null;
+    const cv = this.map.getCanvas();
+    const x = (px / cv.clientWidth) * 2 - 1; const y = 1 - (py / cv.clientHeight) * 2;
+    const inv = this.camera.projectionMatrix.clone().invert();
+    const a = new THREE.Vector4(x, y, -1, 1).applyMatrix4(inv); const b = new THREE.Vector4(x, y, 1, 1).applyMatrix4(inv);
+    const o = new THREE.Vector3(a.x / a.w, a.y / a.w, a.z / a.w); const e = new THREE.Vector3(b.x / b.w, b.y / b.w, b.z / b.w);
+    const ray = new THREE.Raycaster(o, e.sub(o).normalize());
+    const meshes: THREE.Object3D[] = [];
+    this.root.traverse((m) => { if ((m as THREE.Mesh).isMesh) meshes.push(m); });
+    const hit = ray.intersectObjects(meshes, false)[0];
+    const id = hit?.object.userData.towerId as string | undefined;
+    const t = id ? this.state.towers.find((x) => x.id === id) : undefined;
+    if (!hit || !t) return null;
+    return { id: t.id, floor: Math.min(t.floors, Math.max(1, Math.ceil((hit.point.z - 0.05) / t.floorHeight))) };
+  }
+
+  /** Dải sáng quanh tầng đang trỏ chuột trên tòa đang chọn. */
+  setHoverFloor(id: string | null, floor: number | null) {
+    const key = id && floor ? `${id}|${floor}` : '';
+    if (key === this.hoverKey) return;
+    this.hoverKey = key;
+    this.hoverGrp.traverse((o) => { if ((o as THREE.Mesh).geometry) (o as THREE.Mesh).geometry.dispose(); });
+    this.hoverGrp.clear();
+    const t = id ? this.state.towers.find((x) => x.id === id) : undefined;
+    if (t && floor && this.local) {
+      const rings = outerRings(t.footprint).map((r) => ccw(r.map((p) => this.local!.toM(p))));
+      const m = new THREE.Mesh(walls(rings, (floor - 1) * t.floorHeight, floor * t.floorHeight, t.floorHeight), this.hoverMat);
+      m.frustumCulled = false;
+      m.renderOrder = 5;
+      this.hoverGrp.add(m);
+    }
+    this.map?.triggerRepaint();
+  }
+
   setHover(id: string | null) { if (id === this.state.hover) return; this.state.hover = id; this.rebuild(); }
 
   private clear() {

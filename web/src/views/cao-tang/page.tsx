@@ -123,7 +123,9 @@ export default function HighrisePage() {
       </header>
 
       <div className="hr-main">
-        <HighriseMap buildings={buildings} sel={sel} floor={floor} plan={floorPlan} basemap={basemap} onSelect={selectBuilding} />
+        <HighriseMap buildings={buildings} sel={sel} floor={floor} plan={floorPlan} basemap={basemap} onSelect={selectBuilding}
+          onFloor={(f) => { setFloor(f); setUnitId(null); setListOpen(true); }}
+          floorTip={(f) => { const n = detail?.units.filter((u) => u.floor === f && u.saleStatus === 'available').length ?? 0; return `${detail ? floorName(f, detail.podiumFloors) : `Tầng ${f}`}${n ? ` · còn ${n} căn` : ''} – bấm để xem`; }} />
 
         <div className="hr-basemap" role="group" aria-label="Nền bản đồ">
           <button className={basemap === 'satellite' ? 'on' : ''} onClick={() => setBasemap('satellite')}>Vệ tinh</button>
@@ -160,9 +162,17 @@ export default function HighrisePage() {
 
 // ---------------------------------------------------------------- Bản đồ 3D
 
-function HighriseMap({ buildings, sel, floor, plan, basemap, onSelect }: {
+function HighriseMap({ buildings, sel, floor, plan, basemap, onSelect, onFloor, floorTip }: {
   buildings: HighriseBuilding[]; sel: HighriseBuilding | null; floor: number | null; plan: FloorPlan | null; basemap: Basemap; onSelect: (id: string) => void;
+  onFloor: (f: number) => void; floorTip: (f: number) => string;
 }) {
+  const selRef = useRef<string | null>(null);
+  selRef.current = sel?.id ?? null;
+  const onFloorRef = useRef(onFloor);
+  onFloorRef.current = onFloor;
+  const floorTipRef = useRef(floorTip);
+  floorTipRef.current = floorTip;
+  const tipRef = useRef<HTMLDivElement>(null);
   const ref = useRef<HTMLDivElement>(null);
   const [map, setMap] = useState<MlMap | null>(null);
   const onSelectRef = useRef(onSelect);
@@ -189,9 +199,25 @@ function HighriseMap({ buildings, sel, floor, plan, basemap, onSelect }: {
       const l = new HighriseLayer();
       m.addLayer(l);
       layer.current = l;
-      m.on('mousemove', 'hr-all', (e) => { l.setHover(String(e.features?.[0]?.properties?.id ?? '') || null); m.getCanvas().style.cursor = 'pointer'; });
-      m.on('mouseleave', 'hr-all', () => { l.setHover(null); m.getCanvas().style.cursor = ''; });
-      m.on('click', 'hr-all', (e) => { const id = e.features?.[0]?.properties?.id; if (id) onSelectRef.current(String(id)); });
+      // Rê chuột / bấm trên khối 3D: tòa khác → sáng cả tòa, bấm để chọn; tòa đang chọn → sáng dải tầng, bấm để xem tầng đó
+      const tip = tipRef.current!;
+      m.on('mousemove', (e) => {
+        if (e.originalEvent.buttons) return;
+        const h = l.pick(e.point.x, e.point.y);
+        const onSel = !!h && h.id === selRef.current;
+        l.setHover(h && !onSel ? h.id : null);
+        l.setHoverFloor(onSel ? h!.id : null, onSel ? h!.floor : null);
+        m.getCanvas().style.cursor = h ? 'pointer' : '';
+        if (onSel) { tip.textContent = floorTipRef.current(h!.floor); tip.style.transform = `translate(${e.point.x + 14}px, ${e.point.y + 10}px)`; tip.hidden = false; }
+        else tip.hidden = true;
+      });
+      m.getCanvas().addEventListener('mouseleave', () => { l.setHover(null); l.setHoverFloor(null, null); tip.hidden = true; });
+      m.on('click', (e) => {
+        const h = l.pick(e.point.x, e.point.y);
+        if (!h) return;
+        if (h.id === selRef.current) onFloorRef.current(h.floor);
+        else onSelectRef.current(h.id);
+      });
       setMap(m);
     });
     return () => { layer.current = null; m.remove(); setMap(null); };
@@ -270,6 +296,7 @@ function HighriseMap({ buildings, sel, floor, plan, basemap, onSelect }: {
     <>
       <div ref={ref} className="hr-map" />
       <div ref={labelsRef} className="hr-labels" />
+      <div ref={tipRef} className="hr-floor-tip" hidden />
     </>
   );
 }

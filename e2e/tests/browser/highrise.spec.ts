@@ -115,6 +115,31 @@ test('máy tính: chọn tòa trên danh sách → tầng → căn; bảng hàng
   expect(errors).toEqual([]);
 });
 
+test('bấm thẳng vào tầng trên khối 3D để xem tầng đó', async ({ page }) => {
+  const { ids } = await demo(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`/cao-tang?toa=${ids[0]}&tang=20`);
+  await expect(page.getByLabel('Chọn tầng')).toHaveValue('20');
+  await expect.poll(() => page.evaluate(() => !!document.querySelector<HTMLElement>('.hr-label')?.style.transform), { timeout: 30000 }).toBe(true);
+  await page.waitForTimeout(2500);
+  // dò từ nhãn tòa xuống chân tòa tới khi nhãn nổi báo Tầng 1
+  const lb = (await page.locator('.hr-label').first().boundingBox())!;
+  const tip = page.locator('.hr-floor-tip');
+  let low: { x: number; y: number } | null = null;
+  for (let x = lb.x - 240; x < lb.x + 240 && !low; x += 40) {
+    for (let y = lb.y + 60; y < 880 && !low; y += 10) {
+      await page.mouse.move(x, y);
+      if (await tip.isVisible() && /^Tầng 1 /.test(await tip.innerText())) low = { x, y };
+    }
+  }
+  expect(low).not.toBeNull();
+  await page.mouse.move(low!.x, low!.y);
+  await expect(tip).toContainText('Tầng 1');
+  await page.mouse.click(low!.x, low!.y);
+  await expect(page.getByLabel('Chọn tầng')).toHaveValue('1');
+  await expect(page).toHaveURL(/tang=1(&|$)/);
+});
+
 test('điện thoại: bảng dưới đáy, chọn căn mở bảng chi tiết', async ({ browser }) => {
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, baseURL: test.info().project.use.baseURL });
   const page = await ctx.newPage();
