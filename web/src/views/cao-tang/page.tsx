@@ -216,8 +216,9 @@ function HighriseMap({ buildings, sel, floor, plan, basemap, onSelect, onFloor, 
       if (el) { el.classList.remove('maplibregl-compact-show'); el.removeAttribute('open'); }
     };
     ref.current.addEventListener('click', (e) => { if ((e.target as Element | null)?.closest?.('.maplibregl-ctrl-attrib-button')) attribUserOpened = true; }, true);
-    m.on('styledata', collapseAttrib);
-    m.on('idle', collapseAttrib);
+    // MapLibre tự mở lại dòng ghi nguồn khi nguồn ảnh nạp xong / đổi kích thước → thu lại ngay sau đó
+    const collapseSoon = () => setTimeout(collapseAttrib, 0);
+    for (const ev of ['styledata', 'sourcedata', 'resize', 'idle'] as const) m.on(ev, collapseSoon);
     m.on('click', () => { attribUserOpened = false; collapseAttrib(); });
     // Bản đồ đứng yên (không bay/xoay) → data-idle, dùng cho kiểm thử tự động
     m.on('movestart', () => { delete ref.current?.dataset.idle; });
