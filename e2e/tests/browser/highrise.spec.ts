@@ -73,8 +73,16 @@ test('máy tính: chọn tòa trên danh sách → tầng → căn; bảng hàng
   await page.screenshot({ path: 'test-results/highrise-overview.png' });
   await page.locator('.hr-bcard', { hasText: `Tòa ${codes[1]}` }).click();
   await expect(page.locator('.hr-bname')).toBeVisible();
-  // tầng mặc định = tầng cao nhất còn căn mở bán; có ảnh mặt bằng + danh sách căn
-  await expect(page.getByLabel('Chọn tầng')).toHaveValue('25');
+  // bấm tòa → danh sách căn cả tòa (22 tầng × 12 căn), chưa cắt tầng, chưa có tham số tầng
+  await expect(page.getByLabel('Chọn tầng')).toHaveValue('0');
+  await expect(page.locator('.hr-unit')).toHaveCount(264);
+  await expect(page.locator('.hr-floor-sum')).toContainText('cả tòa');
+  await expect(page.locator('.hr-units-floor').first()).toHaveText(/Tầng 25/);
+  await expect(page).not.toHaveURL(/tang=/);
+  await page.waitForTimeout(1500);
+  await page.screenshot({ path: 'test-results/highrise-all-floors.png' });
+  // chọn tầng → lọc tầng đó, có ảnh mặt bằng
+  await page.getByLabel('Chọn tầng').selectOption('25');
   await expect(page.locator('.hr-plan img')).toBeVisible();
   await expect(page.locator('.hr-unit')).toHaveCount(12);
   await page.getByRole('button', { name: 'Xuống tầng dưới' }).click();
@@ -180,7 +188,7 @@ test('máy tính: nút Thu gọn ẩn/hiện bảng bên trái', async ({ page }
   await page.getByRole('button', { name: '⟨ Thu gọn' }).click();
   await expect(page.locator('.hr-panel')).toBeHidden();
   const open = page.locator('.hr-collapse');
-  await expect(open).toContainText('Tầng');
+  await expect(open).toContainText('Tòa ');
   await page.waitForTimeout(800);
   await page.screenshot({ path: 'test-results/highrise-collapsed.png' });
   await open.click();
@@ -224,7 +232,7 @@ test('điện thoại: bảng dưới kéo lên/xuống, chọn căn mở bảng
   };
   await swipe(320);
   await expect(page.locator('.hr-main.sheet-peek')).toBeVisible();
-  await expect(page.locator('.hr-peek')).toContainText('Tầng');
+  await expect(page.locator('.hr-peek')).toContainText('Tòa ');
   expect(await mapH()).toBeGreaterThan(before + 150);
   await page.screenshot({ path: 'test-results/highrise-mobile-peek.png' });
   await swipe(-600);

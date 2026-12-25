@@ -27,13 +27,8 @@ function chipName(b: HighriseBuilding, block: string | null) {
   return t && s.startsWith(t) && s.length > t.length ? s.slice(t.length).replace(/^[-. ]/, '') : s;
 }
 
-/** Tầng mở mặc định: tầng cao nhất còn căn đang mở bán, không có thì tầng ở đầu tiên trên khối đế. */
-function defaultFloor(d: HighriseBuildingDetail): number {
-  const avail = d.units.filter((u) => u.saleStatus === 'available').map((u) => u.floor);
-  if (avail.length) return Math.max(...avail);
-  const fl = d.units.map((u) => u.floor);
-  return fl.length ? Math.max(...fl) : Math.min(d.floors, d.podiumFloors + 1);
-}
+/** floor = ALL: xem danh sách căn cả tòa (mặc định khi bấm vào tòa); chọn tầng sau mới lọc. */
+const ALL = 0;
 
 function setUrl(params: Record<string, string | null>) {
   const u = new URL(window.location.href);
@@ -94,7 +89,7 @@ export default function HighrisePage() {
         if (stop) return;
         setDetail(d);
         const init = initial.current;
-        let f = defaultFloor(d);
+        let f = ALL;
         let uid: string | null = null;
         if (init && init.toa === d.id) {
           const u = init.can ? d.units.find((x) => x.code.toLowerCase() === init.can!.toLowerCase()) : undefined;
@@ -122,10 +117,11 @@ export default function HighrisePage() {
   const buildings = data?.buildings ?? [];
   // Ảnh mặt bằng của tầng đang xem đã được đặt vị trí trong quản trị → phủ lên mặt sàn trong khối 3D
   const floorPlan = useMemo<FloorPlan | null>(() => {
-    if (!detail || detail.id !== selId || !floor) return null;
-    const img = floorPlansFor(detail.images, floor).find((i) => i.placement && i.width && i.height);
+    const f = floor || unit?.floor;
+    if (!detail || detail.id !== selId || !f) return null;
+    const img = floorPlansFor(detail.images, f).find((i) => i.placement && i.width && i.height);
     return img ? { url: img.url, placement: img.placement!, aspect: img.height! / img.width! } : null;
-  }, [detail, selId, floor]);
+  }, [detail, selId, floor, unit?.floor]);
   const sel = buildings.find((b) => b.id === selId) ?? null;
 
   return (
@@ -141,7 +137,7 @@ export default function HighrisePage() {
       </header>
 
       <div ref={mainRef} className={`hr-main${narrow ? ` has-sheet sheet-${sheet.snap}` : ''}${hidePanel ? ' panel-hidden' : ''}`}>
-        <HighriseMap buildings={buildings} sel={sel} floor={floor} plan={floorPlan} basemap={basemap} onSelect={selectBuilding}
+        <HighriseMap buildings={buildings} sel={sel} floor={floor || unit?.floor || null} plan={floorPlan} basemap={basemap} onSelect={selectBuilding}
           onFloor={(f) => { setFloor(f); setUnitId(null); setPanelHidden(false); if (sheet.snap === 'peek') openSheet('half'); }}
           floorTip={(f) => { const n = detail?.units.filter((u) => u.floor === f && u.saleStatus === 'available').length ?? 0; return `${detail ? floorName(f, detail.podiumFloors) : `Tầng ${f}`}${n ? ` · còn ${n} căn` : ''} – bấm để xem`; }} />
 
@@ -426,12 +422,15 @@ function FloorPanel({ d, floor, setFloor, unitId, setUnit, typeFilter, setTypeFi
   onBack: () => void; onMatrix: () => void; onZoom: (i: HighriseImage) => void;
 }) {
   const floors = useMemo(() => Array.from({ length: d.floors }, (_, i) => d.floors - i), [d.floors]);
-  const onFloor = d.units.filter((u) => u.floor === floor).sort((a, b) => a.axis.localeCompare(b.axis, 'vi', { numeric: true }));
+  const all = floor === ALL;
+  const onFloor = d.units.filter((u) => all || u.floor === floor).sort((a, b) => b.floor - a.floor || a.axis.localeCompare(b.axis, 'vi', { numeric: true }));
   const types = [...new Set(onFloor.map((u) => u.unitType).filter(Boolean) as string[])].sort((a, b) => (bedroomsOf(a) ?? 9) - (bedroomsOf(b) ?? 9) || a.localeCompare(b));
   const shown = onFloor.filter((u) => (!typeFilter || u.unitType === typeFilter) && (!onlyAvail || u.saleStatus === 'available'));
   const avail = onFloor.filter((u) => u.saleStatus === 'available').length;
-  const plan = floorPlansFor(d.images, floor)[0];
-  const step = (k: number) => { const f = floor + k; if (f >= 1 && f <= d.floors) setFloor(f); };
+  const plan = all ? undefined : floorPlansFor(d.images, floor)[0];
+  const allAvail = d.units.filter((u) => u.saleStatus === 'available').length;
+  // Cả tòa: ▼ xuống tầng trên cùng, ▲ lên tầng 1 (bắt đầu lọc theo tầng)
+  const step = (k: number) => { const f = all ? (k > 0 ? 1 : d.floors) : floor + k; if (f >= 1 && f <= d.floors) setFloor(f); };
 
   return (
     <div className="hr-floor">
@@ -442,14 +441,15 @@ function FloorPanel({ d, floor, setFloor, unitId, setUnit, typeFilter, setTypeFi
       <h1 className="hr-bname">{d.name} <small>{d.floors} tầng · {d.unitCount} căn</small></h1>
 
       <div className="hr-floor-nav">
-        <button type="button" onClick={() => step(-1)} disabled={floor <= 1} aria-label="Xuống tầng dưới">▼</button>
+        <button type="button" onClick={() => step(-1)} disabled={!all && floor <= 1} aria-label="Xuống tầng dưới">▼</button>
         <select value={floor} onChange={(e) => setFloor(Number(e.target.value))} aria-label="Chọn tầng">
+          <option value={ALL}>Cả tòa{allAvail ? ` · còn ${allAvail}` : ''}</option>
           {floors.map((f) => {
             const n = d.units.filter((u) => u.floor === f && u.saleStatus === 'available').length;
             return <option key={f} value={f}>{floorName(f, d.podiumFloors)}{n ? ` · còn ${n}` : ''}</option>;
           })}
         </select>
-        <button type="button" onClick={() => step(1)} disabled={floor >= d.floors} aria-label="Lên tầng trên">▲</button>
+        <button type="button" onClick={() => step(1)} disabled={!all && floor >= d.floors} aria-label="Lên tầng trên">▲</button>
         <button type="button" className="hr-matrix-btn" onClick={onMatrix} title="Bảng hàng cả tòa">▦ Bảng hàng</button>
       </div>
 
@@ -461,18 +461,21 @@ function FloorPanel({ d, floor, setFloor, unitId, setUnit, typeFilter, setTypeFi
       )}
 
       {onFloor.length === 0 ? (
-        <p className="muted small">{floor <= d.podiumFloors ? 'Tầng đế thương mại – dịch vụ.' : 'Tầng này chưa có thông tin căn hộ.'}</p>
+        <p className="muted small">{all ? 'Tòa này chưa có thông tin căn hộ.' : floor <= d.podiumFloors ? 'Tầng đế thương mại – dịch vụ.' : 'Tầng này chưa có thông tin căn hộ.'}</p>
       ) : (
         <>
-          <div className="hr-floor-sum"><b>Còn {avail} căn</b> <span className="muted">/ {onFloor.length} căn tầng {floor}</span></div>
+          <div className="hr-floor-sum"><b>Còn {avail} căn</b> <span className="muted">/ {onFloor.length} căn {all ? 'cả tòa' : `tầng ${floor}`}</span></div>
           <div className="hr-chips" role="group" aria-label="Lọc loại căn">
             <button type="button" className={!typeFilter ? 'on' : ''} onClick={() => setTypeFilter('')}>Tất cả</button>
             {types.map((t) => <button key={t} type="button" className={typeFilter === t ? 'on' : ''} onClick={() => setTypeFilter(t)}>{t}</button>)}
             <label className="hr-only"><input type="checkbox" checked={onlyAvail} onChange={(e) => setOnlyAvail(e.target.checked)} /> Đang mở bán</label>
           </div>
           <ul className="hr-units">
-            {shown.map((u) => (
+            {shown.map((u, i) => (
               <li key={u.id}>
+                {all && shown[i - 1]?.floor !== u.floor && (
+                  <button type="button" className="hr-units-floor" onClick={() => setFloor(u.floor)} title="Chỉ xem tầng này">{floorName(u.floor, d.podiumFloors)} ›</button>
+                )}
                 <button type="button" className={`hr-unit${u.id === unitId ? ' on' : ''}${u.saleStatus !== 'available' ? ' off' : ''}`} onClick={() => setUnit(u.id)}>
                   <span className="hr-unit-axis">{u.axis}</span>
                   <span className="hr-unit-main">
