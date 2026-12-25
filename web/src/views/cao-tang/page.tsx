@@ -63,6 +63,9 @@ export default function HighrisePage() {
     return () => mq.removeEventListener('change', on);
   }, []);
   const mainRef = useRef<HTMLDivElement>(null);
+  // Máy tính: nút Thu gọn ẩn bảng bên trái (giống trang dự án)
+  const [panelHidden, setPanelHidden] = useState(false);
+  const hidePanel = panelHidden && !narrow;
   const panelRef = useRef<HTMLElement>(null);
   const sheet = useBottomSheet(narrow, mainRef, panelRef);
   const openSheet = sheet.setSnap;
@@ -112,7 +115,7 @@ export default function HighrisePage() {
 
   const selectBuilding = useCallback((id: string | null) => {
     setSelId(id); setUnitId(null); setMatrix(false); setTypeFilter(''); setOnlyAvail(false);
-    if (id) openSheet('half');
+    if (id) { openSheet('half'); setPanelHidden(false); }
   }, [openSheet]);
 
   const buildings = data?.buildings ?? [];
@@ -136,9 +139,9 @@ export default function HighrisePage() {
         <SocialLinksBar className="tb-social" />
       </header>
 
-      <div ref={mainRef} className={`hr-main${narrow ? ` has-sheet sheet-${sheet.snap}` : ''}`}>
+      <div ref={mainRef} className={`hr-main${narrow ? ` has-sheet sheet-${sheet.snap}` : ''}${hidePanel ? ' panel-hidden' : ''}`}>
         <HighriseMap buildings={buildings} sel={sel} floor={floor} plan={floorPlan} basemap={basemap} onSelect={selectBuilding}
-          onFloor={(f) => { setFloor(f); setUnitId(null); if (sheet.snap === 'peek') openSheet('half'); }}
+          onFloor={(f) => { setFloor(f); setUnitId(null); setPanelHidden(false); if (sheet.snap === 'peek') openSheet('half'); }}
           floorTip={(f) => { const n = detail?.units.filter((u) => u.floor === f && u.saleStatus === 'available').length ?? 0; return `${detail ? floorName(f, detail.podiumFloors) : `Tầng ${f}`}${n ? ` · còn ${n} căn` : ''} – bấm để xem`; }} />
 
         <div className="hr-basemap" role="group" aria-label="Nền bản đồ">
@@ -146,7 +149,12 @@ export default function HighrisePage() {
           <button className={basemap === 'streets' ? 'on' : ''} onClick={() => setBasemap('streets')}>Bản đồ</button>
         </div>
 
-        <aside ref={panelRef} className="hr-panel" aria-label={detail ? `Tòa ${detail.name}` : 'Danh sách tòa'}>
+        {!narrow && (
+          <button type="button" className="hr-collapse" onClick={() => setPanelHidden((x) => !x)} aria-expanded={!panelHidden}>
+            {panelHidden ? (detail && sel ? `☰ ${detail.name}${floor ? ` · Tầng ${floor}` : ''}` : '☰ Danh sách tòa') : '⟨ Thu gọn'}
+          </button>
+        )}
+        <aside ref={panelRef} className="hr-panel" hidden={hidePanel} aria-label={detail ? `Tòa ${detail.name}` : 'Danh sách tòa'}>
           {narrow && <button type="button" className="sheet-handle" aria-label="Kéo lên để xem thêm, kéo xuống để thu nhỏ" onClick={sheet.toggle}><span /></button>}
           {narrow && sheet.snap === 'peek' && (
             <button type="button" className="hr-peek" onClick={() => openSheet('half')}>
@@ -317,7 +325,7 @@ function HighriseMap({ buildings, sel, floor, plan, basemap, onSelect, onFloor, 
     if (!fitted.current && withShape.length && !sel) {
       const boxes = withShape.map((b) => geometryBBox(b.footprint)!);
       map.fitBounds([[Math.min(...boxes.map((x) => x[0])), Math.min(...boxes.map((x) => x[1]))], [Math.max(...boxes.map((x) => x[2])), Math.max(...boxes.map((x) => x[3]))]],
-        { padding: { top: 140, bottom: 80, left: window.innerWidth > 900 ? 420 : 40, right: 60 }, maxZoom: 17.5, pitch: 55, bearing: -20, duration: 0 });
+        { padding: { top: 140, bottom: 80, left: window.innerWidth > 900 && !document.querySelector('.hr-main.panel-hidden') ? 420 : 40, right: 60 }, maxZoom: 17.5, pitch: 55, bearing: -20, duration: 0 });
       fitted.current = true;
     }
   }, [map, buildings, sel, floor, plan]);
@@ -328,7 +336,7 @@ function HighriseMap({ buildings, sel, floor, plan, basemap, onSelect, onFloor, 
     const b = geometryBBox(sel.footprint)!;
     const wide = window.innerWidth > 900;
     map.fitBounds([[b[0], b[1]], [b[2], b[3]]], {
-      padding: wide ? { top: 140, bottom: 140, left: 460, right: 120 } : { top: 70, bottom: 40, left: 40, right: 40 },
+      padding: wide ? { top: 140, bottom: 140, left: document.querySelector('.hr-main.panel-hidden') ? 120 : 460, right: 120 } : { top: 70, bottom: 40, left: 40, right: 40 },
       maxZoom: 18, pitch: 60, bearing: map.getBearing(), duration: 1200,
     });
   }, [map, sel?.id]); // eslint-disable-line react-hooks/exhaustive-deps

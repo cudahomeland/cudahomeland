@@ -1297,6 +1297,12 @@ a.ct-item:hover { border-color: var(--accent); transform: translateY(-1px); tran
 .hr-viewer img { display: block; max-width: 96vw; max-height: calc(96vh - 36px); background: #fff; border-radius: 8px; }
 .hr-viewer p { margin: 6px 0 0; color: #fff; text-align: center; font-size: 14px; }
 .hr-viewer .muted { color: #cbd5e1; }
+/* Cao tầng: nút Thu gọn bảng bên trái (máy tính), nằm sát mép phải bảng; ẩn bảng thì về góc trái */
+.hr-collapse { position: absolute; z-index: 6; top: 12px; left: 404px; padding: 7px 12px; border: 0; border-radius: 8px; background: #fff; color: var(--text);
+  font: inherit; font-size: 14px; font-weight: 600; box-shadow: 0 1px 6px rgba(0,0,0,.3); cursor: pointer; white-space: nowrap; }
+.hr-collapse:hover { color: var(--accent-darker); }
+.hr-main.panel-hidden .hr-collapse { left: 12px; background: var(--accent); color: #fff; }
+.hr-panel[hidden] { display: none; }
 /* Cao tầng: vòng điều hướng giống trang chủ */
 .hr-main .navdial { z-index: 5; }
 @media (max-width: 900px) {

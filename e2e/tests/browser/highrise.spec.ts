@@ -173,6 +173,22 @@ test('nút bản đồ giống trang chủ: +/−, định vị, vòng hướng 
   await expect(pano).toHaveAttribute('aria-pressed', 'false');
 });
 
+test('máy tính: nút Thu gọn ẩn/hiện bảng bên trái', async ({ page }) => {
+  const { ids } = await demo(page);
+  await page.goto(`/cao-tang?toa=${ids[0]}`);
+  await expect(page.locator('.hr-unit').first()).toBeVisible();
+  await page.getByRole('button', { name: '⟨ Thu gọn' }).click();
+  await expect(page.locator('.hr-panel')).toBeHidden();
+  const open = page.locator('.hr-collapse');
+  await expect(open).toContainText('Tầng');
+  await page.waitForTimeout(800);
+  await page.screenshot({ path: 'test-results/highrise-collapsed.png' });
+  await open.click();
+  await expect(page.locator('.hr-unit').first()).toBeVisible();
+  await expect(page.getByRole('button', { name: '⟨ Thu gọn' })).toBeVisible();
+  await page.screenshot({ path: 'test-results/highrise-expanded.png' });
+});
+
 test('điện thoại: bảng dưới kéo lên/xuống, chọn căn mở bảng chi tiết', async ({ browser }) => {
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, baseURL: test.info().project.use.baseURL });
   const page = await ctx.newPage();
