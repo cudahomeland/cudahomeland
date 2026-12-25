@@ -1,7 +1,7 @@
 // Trang /cao-tang: khối 3D, chọn tòa → tầng → căn, bảng hàng, link chia sẻ, điện thoại; quản trị: nhập file, sửa căn.
 import { expect, test, type Page } from '@playwright/test';
 import { API_URL } from '../../env';
-import { P, fixtures, login, ok, uniq } from '../../helpers';
+import { P, anon, fixtures, login, ok, uniq } from '../../helpers';
 
 const f = fixtures();
 const ring = (x: number, y: number) => ({ type: 'Polygon', coordinates: [[[x, y], [x + 0.0005, y], [x + 0.0005, y + 0.00025], [x + 0.0002, y + 0.0004], [x, y + 0.00025], [x, y]]] });
@@ -260,12 +260,12 @@ test('quản trị: tạo tòa, nhập file CSV, sửa giá một căn, đăng',
   await page.getByLabel('File bảng căn').setInputFiles({ name: 'bang-can.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) });
   await page.getByRole('button', { name: 'Nhập 3 căn' }).click();
   await expect(page.getByText('Đã nhập: thêm 3 căn')).toBeVisible();
-  await expect(page.locator('.hr-matrix .hr-cell')).toHaveCount(3);
+  await expect(page.locator('.hr-matrix .hr-cell:not(.add)')).toHaveCount(3);
 
-  await page.locator('.hr-matrix .hr-cell').first().click();
+  await page.locator('.hr-matrix .hr-cell:not(.add)').first().click();
   await page.getByLabel(/Giá \(VNĐ\)/).fill('2,6 tỷ');
   await page.getByRole('button', { name: 'Lưu', exact: true }).click();
-  await expect(page.locator('.hr-matrix .hr-cell').first()).toContainText('2,6 tỷ');
+  await expect(page.locator('.hr-matrix .hr-cell:not(.add)').first()).toContainText('2,6 tỷ');
   await page.screenshot({ path: 'test-results/highrise-admin.png', fullPage: true });
 
   // Ảnh mặt bằng làm nền để vẽ ranh: chọn ảnh, chỉnh góc xoay, lưu vị trí
@@ -293,4 +293,70 @@ test('quản trị: tạo tòa, nhập file CSV, sửa giá một căn, đăng',
   expect(placed.width).toBeGreaterThan(20);
   await page.waitForTimeout(1500);
   await page.locator('.hr-admin-map').screenshot({ path: 'test-results/highrise-admin-overlay.png' });
+});
+
+test('Kinh doanh đăng căn trong quản trị → quản trị duyệt → trang Cao tầng hiện căn kèm nhân viên tư vấn', async ({ browser }) => {
+  const admin = await login(f.users.admin.email, API_URL);
+  const sup = await login(f.users.super.email, API_URL);
+  await ok(sup.patch(`${P}/admin/users/${f.users.sales.id}`, { data: { phone: '0912 345 678' } }));
+  const code = uniq('KD');
+  const b = await ok(admin.post(`${P}/admin/highrise`, { data: { projectId: f.projects.pub, code, name: `Tòa ${code}`, floors: 12, podiumFloors: 1 } }), 201);
+  const x = 105.84 + Math.random() * 0.02;
+  await ok(admin.patch(`${P}/admin/highrise/${b.id}`, { data: { footprint: ring(x, 21.03) } }));
+  await ok(admin.post(`${P}/admin/highrise/${b.id}/units/import`, { data: { rows: [{ floor: '5', axis: '1', unitType: '2N2VS', price: '2 tỷ', pricePublic: 'Có' }, { floor: '5', axis: '2', unitType: '2N2VS' }] } }));
+  await ok(admin.patch(`${P}/admin/highrise/${b.id}`, { data: { status: 'published' } }));
+
+  // Kinh doanh: bấm ô trống "+" tầng 8 trục 02 → điền → Gửi duyệt
+  const sctx = await browser.newContext({ baseURL: test.info().project.use.baseURL });
+  await sctx.addCookies((await (await login(f.users.sales.email, API_URL)).storageState()).cookies);
+  const sp = await sctx.newPage();
+  await sp.goto(`/admin/highrise/${b.id}`);
+  await expect(sp.getByRole('button', { name: '＋ Đăng căn hộ' })).toBeVisible();
+  await expect(sp.getByRole('button', { name: 'Đăng lên trang Cao tầng' })).toHaveCount(0); // không phải quyền của Kinh doanh
+  await sp.getByRole('button', { name: 'Đăng căn tầng 8 trục 02' }).click();
+  const dlg = sp.getByRole('dialog');
+  await expect(dlg.getByLabel('Tầng *')).toHaveValue('8');
+  await expect(dlg.getByLabel('Trục căn *')).toHaveValue('02');
+  await dlg.getByLabel('Loại căn').fill('3N2VS');
+  await dlg.getByLabel('DT thông thủy (m²)').fill('82,5');
+  await dlg.getByLabel('Hướng').fill('Đông Nam');
+  await dlg.getByLabel(/^Giá/).fill('4,15 tỷ');
+  await sp.screenshot({ path: 'test-results/highrise-sales-add.png' });
+  await dlg.getByRole('button', { name: 'Gửi duyệt' }).click();
+  await expect(sp.getByText(`Đã gửi duyệt căn ${code}-08-02`)).toBeVisible();
+  await expect(sp.locator('.hr-cell.wf-review')).toHaveCount(1);
+  await expect(sp.locator('.hr-pending')).toContainText('Chờ duyệt');
+  // căn của người khác: chỉ đổi trạng thái bán
+  await sp.locator('.hr-cell', { hasText: '2N2VS' }).first().click();
+  await expect(sp.getByRole('dialog').getByLabel('Loại căn')).toBeDisabled();
+  await sp.getByRole('dialog').getByRole('button', { name: 'Đóng' }).click();
+  await sp.screenshot({ path: 'test-results/highrise-sales-list.png', fullPage: true });
+
+  // chưa duyệt: ngoài trang chưa có
+  const pub = await anon();
+  expect((await ok(pub.get(`${P}/highrise/buildings/${b.id}`))).units).toHaveLength(2);
+
+  // Quản trị: thấy "1 căn chờ duyệt" → Duyệt
+  const actx = await browser.newContext({ baseURL: test.info().project.use.baseURL });
+  await actx.addCookies((await admin.storageState()).cookies);
+  const ap = await actx.newPage();
+  await ap.goto(`/admin/highrise/${b.id}`);
+  await expect(ap.getByText('1 căn chờ duyệt')).toBeVisible();
+  const row = ap.locator('.hr-pending tr', { hasText: `${code}-08-02` });
+  await expect(row).toContainText('4,15 tỷ');
+  await ap.screenshot({ path: 'test-results/highrise-admin-review.png', fullPage: true });
+  await row.getByRole('button', { name: 'Duyệt' }).click();
+  await expect(ap.getByText(`Đã duyệt căn ${code}-08-02`)).toBeVisible();
+  await expect(ap.locator('.hr-pending')).toHaveCount(0);
+
+  // Trang Cao tầng: căn hiện, bấm vào thấy nhân viên tư vấn
+  const page = await browser.newPage({ baseURL: test.info().project.use.baseURL });
+  await page.goto(`/cao-tang?toa=${b.id}&tang=8`);
+  await page.locator('.hr-unit', { hasText: `${code}-08-02` }).click();
+  const agent = page.locator('.hr-unit-panel .pcard-agent');
+  await expect(agent).toContainText('Nhân viên tư vấn');
+  await expect(agent).toContainText('0912 345 678');
+  await page.screenshot({ path: 'test-results/highrise-public-agent.png' });
+  await ok(sup.patch(`${P}/admin/users/${f.users.sales.id}`, { data: { phone: '' } }));
+  await sctx.close(); await actx.close(); await page.close();
 });

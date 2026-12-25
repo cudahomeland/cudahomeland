@@ -210,6 +210,9 @@ async fn route(c: &mut Ctx, m: &str, s: &[&str]) -> ApiResult<Response> {
         ("POST", ["admin", "highrise", id, "units", "delete"]) => highrise::delete_units(c, id).await,
         ("POST", ["admin", "highrise", id, "images"]) => highrise::upload_image(c, id).await,
         ("PATCH", ["admin", "highrise-units", id]) => highrise::update_unit(c, id).await,
+        ("DELETE", ["admin", "highrise-units", id]) => highrise::delete_unit(c, id).await,
+        ("POST", ["admin", "highrise-units", id, "workflow"]) => highrise::unit_workflow(c, id).await,
+        ("POST", ["admin", "highrise", id, "units"]) => highrise::create_unit(c, id).await,
         ("PATCH", ["admin", "highrise-images", id]) => highrise::update_image(c, id).await,
         ("DELETE", ["admin", "highrise-images", id]) => highrise::delete_image(c, id).await,
 

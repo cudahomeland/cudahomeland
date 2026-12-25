@@ -958,9 +958,17 @@ export interface HighriseUnit {
   price: number | null;
   pricePublic: boolean;
   saleStatus: SaleStatus;
+  /** Nhân viên Kinh doanh đăng căn (null: căn nhập từ file) – trang công khai hiện để khách gọi thẳng */
+  agent: PropertyAgent | null;
   note?: string | null;
   updatedAt?: string;
+  /** Quản trị: quy trình duyệt căn do Kinh doanh đăng */
+  status?: UnitWorkflow;
+  createdBy?: string | null;
+  reviewNote?: string | null;
 }
+export type UnitWorkflow = 'draft' | 'review' | 'published' | 'rejected';
+export const UNIT_WORKFLOW_LABEL: Record<UnitWorkflow, string> = { draft: 'Nháp', review: 'Chờ duyệt', published: 'Đã duyệt', rejected: 'Bị trả lại' };
 
 export interface HighriseImage {
   id: string;
@@ -998,6 +1006,8 @@ export interface HighriseBuilding {
   sortOrder: number | null;
   unitCount: number;
   availableCount: number;
+  /** Số căn Kinh doanh gửi đang chờ duyệt */
+  reviewCount?: number;
   priceFrom: number | null;
   updatedAt: string;
 }

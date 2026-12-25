@@ -6,13 +6,13 @@ import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 're
 import maplibregl, { type GeoJSONSource, type Map as MlMap } from 'maplibre-gl';
 import type { GeoJsonGeometry, HighriseBuilding, HighriseBuildingDetail, HighriseImage, HighriseUnit, ImagePlacement, SaleStatus } from '@/shared/types';
 import { Local, placementCorners } from '@/lib/highrise3d';
-import { SALE_STATUSES, SALE_STATUS_LABEL } from '@/shared/types';
+import { SALE_STATUSES, SALE_STATUS_LABEL, UNIT_WORKFLOW_LABEL, type UnitWorkflow } from '@/shared/types';
 import { api, upload } from '@/lib/api';
 import { baseStyle } from '@/lib/imagery';
 import { geometryBBox } from '@/lib/property';
 import { axesOf, floorName, fmtM2, fmtUnitPrice, readUnitFile, UNIT_STATUS_COLOR, unitTemplateCsv, type UnitImportRow } from '@/lib/highrise';
 import { formatArea, ringAreaM2, ringFromBoundary, useBoundaryDraw } from '@/components/useBoundaryDraw';
-import { useCan } from '../../auth-context';
+import { useAuth, useCan } from '../../auth-context';
 import { Dialog } from '../../password-dialogs';
 
 type ImportResult = { created: number; updated: number; removed: number; errors: { line: number; message: string }[] };
@@ -22,6 +22,8 @@ export default function AdminHighriseBuildingPage() {
   const router = useRouter();
   const canEdit = useCan('property.publish');
   const canDelete = useCan('property.delete');
+  const canAdd = useCan('property.manage');
+  const meId = useAuth().id;
   const [b, setB] = useState<HighriseBuildingDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -60,6 +62,7 @@ export default function AdminHighriseBuildingPage() {
           <button className="btn small" onClick={() => run(async () => { await api(`/admin/highrise/${id}`, { method: 'PATCH', body: { status: 'draft' } }); return 'Đã gỡ tòa khỏi trang Cao tầng.'; })}>Gỡ xuống (về Nháp)</button>
         )}
         {publishBlock && b.status === 'draft' && <span className="muted">{publishBlock}.</span>}
+        {canEdit && !!b.reviewCount && <a className="badge s-review" href="#can-cho-duyet">{b.reviewCount} căn chờ duyệt</a>}
         {canDelete && (
           <button className="btn small danger" onClick={() => {
             if (!confirm(`Xoá hẳn ${b.name}?\n\nToàn bộ ${b.unitCount} căn hộ và ảnh mặt bằng của tòa cũng bị xoá, KHÔNG khôi phục được.`)) return;
@@ -72,7 +75,7 @@ export default function AdminHighriseBuildingPage() {
 
       <InfoCard b={b} canEdit={canEdit} onSaved={(msg) => run(async () => msg)} onError={setError} />
       <FootprintCard b={b} canEdit={canEdit} reload={load} onSave={(g) => run(async () => { await api(`/admin/highrise/${id}`, { method: 'PATCH', body: { footprint: g } }); return g ? 'Đã lưu ranh khối nhà.' : 'Đã xoá ranh khối nhà.'; })} />
-      <UnitsCard b={b} canEdit={canEdit} reload={load} run={run} />
+      <UnitsCard b={b} canEdit={canEdit} canAdd={canAdd} meId={meId} reload={load} run={run} />
       <ImagesCard b={b} canEdit={canEdit} run={run} />
     </div>
   );
@@ -319,7 +322,10 @@ function FootprintCard({ b, canEdit, onSave, reload }: { b: HighriseBuildingDeta
 
 // ---------------------------------------------------------------- Bảng căn hộ
 
-function UnitsCard({ b, canEdit, reload, run }: { b: HighriseBuildingDetail; canEdit: boolean; reload: () => Promise<unknown>; run: (fn: () => Promise<string | void>) => void }) {
+function UnitsCard({ b, canEdit, canAdd, meId, reload, run }: {
+  b: HighriseBuildingDetail; canEdit: boolean; canAdd: boolean; meId: string; reload: () => Promise<unknown>; run: (fn: () => Promise<string | void>) => void;
+}) {
+  const [adding, setAdding] = useState<{ floor?: number; axis?: string } | null>(null);
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<{ rows: UnitImportRow[]; unknown: string[] } | null>(null);
   const [replace, setReplace] = useState(false);
@@ -330,7 +336,16 @@ function UnitsCard({ b, canEdit, reload, run }: { b: HighriseBuildingDetail; can
   const inputRef = useRef<HTMLInputElement>(null);
   const axes = useMemo(() => axesOf(b.units), [b.units]);
   const byKey = useMemo(() => new Map(b.units.map((u) => [`${u.floor}|${u.axis}`, u])), [b.units]);
-  const floors = useMemo(() => [...new Set(b.units.map((u) => u.floor))].sort((x, y) => y - x), [b.units]);
+  // Ai đăng được căn thì thấy đủ mọi tầng để bấm ô trống đăng căn
+  const floors = useMemo(() => (canAdd ? Array.from({ length: b.floors }, (_, i) => b.floors - i) : [...new Set(b.units.map((u) => u.floor))].sort((x, y) => y - x)), [b.units, b.floors, canAdd]);
+  const wfCounts = useMemo(() => {
+    const c: Partial<Record<UnitWorkflow, number>> = {};
+    for (const u of b.units) if (u.status && u.status !== 'published') c[u.status] = (c[u.status] ?? 0) + 1;
+    return c;
+  }, [b.units]);
+  // Quản trị: căn chờ duyệt; Kinh doanh: căn mình đăng
+  const pending = useMemo(() => b.units.filter((u) => (canEdit ? u.status === 'review' : u.createdBy === meId))
+    .sort((x, y) => x.floor - y.floor || x.axis.localeCompare(y.axis)), [b.units, canEdit, meId]);
   const counts = useMemo(() => {
     const c: Record<string, number> = {};
     for (const u of b.units) c[u.saleStatus] = (c[u.saleStatus] ?? 0) + 1;
@@ -374,7 +389,13 @@ function UnitsCard({ b, canEdit, reload, run }: { b: HighriseBuildingDetail; can
 
   return (
     <section className="card">
-      <h2>Bảng căn hộ <span className="muted" style={{ fontWeight: 400 }}>({b.unitCount} căn · {axes.length} trục)</span></h2>
+      <h2>Bảng căn hộ <span className="muted" style={{ fontWeight: 400 }}>({b.units.length} căn · {axes.length} trục)</span></h2>
+      {canAdd && (
+        <div className="row" style={{ marginBottom: 10 }}>
+          <button type="button" className="btn primary" onClick={() => setAdding({})}>＋ Đăng căn hộ</button>
+          <span className="muted small">{canEdit ? 'Căn quản trị đăng hiện ngay trên trang Cao tầng.' : 'Căn bạn đăng sẽ hiện trên trang Cao tầng sau khi quản trị duyệt. Bấm ô trống “+” trong bảng để đăng nhanh đúng tầng/trục.'}</span>
+        </div>
+      )}
       {canEdit && (
         <div className="hr-import">
           <p className="small" style={{ margin: 0 }}>
@@ -412,7 +433,8 @@ function UnitsCard({ b, canEdit, reload, run }: { b: HighriseBuildingDetail; can
             {SALE_STATUSES.filter((s) => counts[s]).map((s) => (
               <span key={s}><i style={{ background: UNIT_STATUS_COLOR[s] }} />{SALE_STATUS_LABEL[s]} ({counts[s]})</span>
             ))}
-            <span className="muted">· Bấm vào ô để sửa căn</span>
+            {(Object.keys(wfCounts) as UnitWorkflow[]).map((w) => <span key={w} className={`hr-wf-legend wf-${w}`}>{UNIT_WORKFLOW_LABEL[w]} ({wfCounts[w]})</span>)}
+            <span className="muted">· Bấm vào ô để {canAdd ? 'xem / sửa căn, ô “+” để đăng căn' : 'sửa căn'}</span>
           </div>
           <div className="hr-matrix-wrap">
             <table className="hr-matrix">
@@ -425,11 +447,13 @@ function UnitsCard({ b, canEdit, reload, run }: { b: HighriseBuildingDetail; can
                       const u = byKey.get(`${f}|${a}`);
                       return (
                         <td key={a}>
-                          {u && (
-                            <button type="button" className="hr-cell" style={{ background: UNIT_STATUS_COLOR[u.saleStatus] }} onClick={() => setEditing(u)}
-                              title={`${u.code} · ${u.unitType ?? ''} · ${fmtM2(u.areaNet)} · ${SALE_STATUS_LABEL[u.saleStatus]}`}>
-                              <b>{u.unitType ?? u.axis}</b><small>{u.price ? fmtUnitPrice(u.price) : ''}</small>
+                          {u ? (
+                            <button type="button" className={`hr-cell${u.status && u.status !== 'published' ? ` wf-${u.status}` : ''}`} style={{ background: UNIT_STATUS_COLOR[u.saleStatus] }} onClick={() => setEditing(u)}
+                              title={`${u.code} · ${u.unitType ?? ''} · ${fmtM2(u.areaNet)} · ${SALE_STATUS_LABEL[u.saleStatus]}${u.status && u.status !== 'published' ? ` · ${UNIT_WORKFLOW_LABEL[u.status]}` : ''}`}>
+                              <b>{u.unitType ?? u.axis}</b><small>{u.status && u.status !== 'published' ? UNIT_WORKFLOW_LABEL[u.status] : u.price ? fmtUnitPrice(u.price) : ''}</small>
                             </button>
+                          ) : canAdd && (
+                            <button type="button" className="hr-cell add" aria-label={`Đăng căn tầng ${f} trục ${a}`} onClick={() => setAdding({ floor: f, axis: a })}>+</button>
                           )}
                         </td>
                       );
@@ -441,47 +465,125 @@ function UnitsCard({ b, canEdit, reload, run }: { b: HighriseBuildingDetail; can
           </div>
           {canEdit && (
             <p style={{ marginBottom: 0 }}>
-              <button className="btn small danger" onClick={() => confirm(`Xoá toàn bộ ${b.unitCount} căn của ${b.name}? Không khôi phục được.`)
+              <button className="btn small danger" onClick={() => confirm(`Xoá toàn bộ ${b.units.length} căn của ${b.name}? Không khôi phục được.`)
                 && run(async () => { await api(`/admin/highrise/${b.id}/units/delete`, { method: 'POST', body: { all: true } }); return 'Đã xoá toàn bộ căn hộ.'; })}>Xoá toàn bộ căn</button>
             </p>
           )}
         </>
       )}
-      {editing && <UnitDialog u={editing} b={b} full={canEdit} onClose={() => setEditing(null)} onSaved={async () => { setEditing(null); await reload(); }} />}
+      {pending.length > 0 && (
+        <div id="can-cho-duyet" className="hr-pending">
+          <h3>{canEdit ? `Căn chờ duyệt (${pending.length})` : `Căn bạn đã đăng (${pending.length})`}</h3>
+          <table className="table compact">
+            <thead><tr><th>Mã căn</th><th>Tầng / trục</th><th>Loại · DT</th><th>Giá</th>{canEdit && <th>Người đăng</th>}<th>Duyệt</th><th></th></tr></thead>
+            <tbody>
+              {pending.map((u) => (
+                <tr key={u.id}>
+                  <td><button type="button" className="linklike" onClick={() => setEditing(u)}>{u.code}</button></td>
+                  <td>{u.floor} / {u.axis}</td>
+                  <td>{u.unitType ?? '—'} · {fmtM2(u.areaNet)}</td>
+                  <td>{u.price ? fmtUnitPrice(u.price) : '—'}{u.price && !u.pricePublic ? ' (ẩn)' : ''}</td>
+                  {canEdit && <td>{u.agent?.name ?? '—'}</td>}
+                  <td><span className={`badge wf-${u.status}`}>{UNIT_WORKFLOW_LABEL[u.status ?? 'published']}</span>{u.status === 'rejected' && u.reviewNote && <small className="muted"> – {u.reviewNote}</small>}</td>
+                  <td className="row" style={{ gap: 6 }}>
+                    {canEdit && u.status === 'review' && <>
+                      <button className="btn small primary" onClick={() => run(async () => { await api(`/admin/highrise-units/${u.id}/workflow`, { method: 'POST', body: { action: 'approve' } }); return `Đã duyệt căn ${u.code}.`; })}>Duyệt</button>
+                      <button className="btn small" onClick={() => { const note = prompt(`Lý do trả lại căn ${u.code}:`); if (note === null) return; run(async () => { await api(`/admin/highrise-units/${u.id}/workflow`, { method: 'POST', body: { action: 'reject', note } }); return `Đã trả lại căn ${u.code}.`; }); }}>Trả lại</button>
+                    </>}
+                    {!canEdit && (u.status === 'draft' || u.status === 'rejected') && (
+                      <button className="btn small primary" onClick={() => run(async () => { await api(`/admin/highrise-units/${u.id}/workflow`, { method: 'POST', body: { action: 'submit' } }); return `Đã gửi duyệt căn ${u.code}.`; })}>Gửi duyệt</button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {editing && <UnitDialog u={editing} b={b} canEdit={canEdit} canAdd={canAdd} meId={meId} onClose={() => setEditing(null)} onSaved={(msg) => { setEditing(null); run(async () => msg); }} />}
+      {adding && <UnitDialog u={null} init={adding} b={b} canEdit={canEdit} canAdd={canAdd} meId={meId} onClose={() => setAdding(null)} onSaved={(msg) => { setAdding(null); run(async () => msg); }} />}
     </section>
   );
 }
 
-function UnitDialog({ u, b, full, onClose, onSaved }: { u: HighriseUnit; b: HighriseBuilding; full: boolean; onClose: () => void; onSaved: () => void }) {
+/**
+ * Đăng căn mới (u = null) hoặc xem / sửa căn.
+ * Quản trị sửa mọi căn và duyệt; Kinh doanh sửa căn mình đăng (gửi duyệt), căn người khác chỉ đổi trạng thái bán.
+ */
+function UnitDialog({ u, init, b, canEdit, canAdd, meId, onClose, onSaved }: {
+  u: HighriseUnit | null; init?: { floor?: number; axis?: string }; b: HighriseBuilding; canEdit: boolean; canAdd: boolean; meId: string;
+  onClose: () => void; onSaved: (msg: string) => void;
+}) {
+  const creating = !u;
+  const own = !!u && canAdd && u.createdBy === meId;
+  const full = canEdit || creating || own;
+  const wf = u?.status ?? 'published';
   const [v, setV] = useState({
-    code: u.code, unitType: u.unitType ?? '', areaNet: u.areaNet?.toString().replace('.', ',') ?? '', areaGross: u.areaGross?.toString().replace('.', ',') ?? '',
-    direction: u.direction ?? '', view: u.view ?? '', price: u.price ? String(u.price) : '', pricePublic: u.pricePublic, saleStatus: u.saleStatus, note: u.note ?? '',
+    floor: String(u?.floor ?? init?.floor ?? ''), axis: u?.axis ?? init?.axis ?? '',
+    code: u?.code ?? '', unitType: u?.unitType ?? '', areaNet: u?.areaNet?.toString().replace('.', ',') ?? '', areaGross: u?.areaGross?.toString().replace('.', ',') ?? '',
+    direction: u?.direction ?? '', view: u?.view ?? '', price: u?.price ? String(u.price) : '', pricePublic: u?.pricePublic ?? true,
+    saleStatus: (u?.saleStatus ?? 'available') as SaleStatus, note: u?.note ?? '',
   });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const set = (k: keyof typeof v) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => setV((x) => ({ ...x, [k]: e.target.value }));
 
-  async function submit(e: FormEvent) {
-    e.preventDefault();
+  async function act(fn: () => Promise<string>) {
     setBusy(true); setError(null);
-    try {
-      const body = full ? { ...v } : { saleStatus: v.saleStatus };
-      await api(`/admin/highrise-units/${u.id}`, { method: 'PATCH', body });
-      onSaved();
-    } catch (err) { setError((err as Error).message); setBusy(false); }
+    try { onSaved(await fn()); } catch (err) { setError((err as Error).message); setBusy(false); }
   }
+  const fields = () => { const { floor: _f, axis: _a, ...rest } = v; return rest; };
+  const save = (submit: boolean) => act(async () => {
+    if (creating) {
+      const r = await api<HighriseUnit>(`/admin/highrise/${b.id}/units`, { method: 'POST', body: { ...v, submit } });
+      return r.status === 'published' ? `Đã đăng căn ${r.code}.` : submit ? `Đã gửi duyệt căn ${r.code}. Căn hiện trên trang Cao tầng sau khi quản trị duyệt.` : `Đã lưu nháp căn ${r.code}.`;
+    }
+    const body = full ? fields() : { saleStatus: v.saleStatus };
+    const r = await api<HighriseUnit>(`/admin/highrise-units/${u!.id}`, { method: 'PATCH', body });
+    if (submit && (r.status === 'draft' || r.status === 'rejected')) {
+      await api(`/admin/highrise-units/${u!.id}/workflow`, { method: 'POST', body: { action: 'submit' } });
+      return `Đã gửi duyệt căn ${r.code}.`;
+    }
+    return r.status === 'review' && wf === 'published' ? `Đã lưu căn ${r.code} – căn chờ quản trị duyệt lại.` : `Đã lưu căn ${r.code}.`;
+  });
+  const workflow = (action: 'approve' | 'reject', note?: string) => act(async () => {
+    await api(`/admin/highrise-units/${u!.id}/workflow`, { method: 'POST', body: { action, note } });
+    return action === 'approve' ? `Đã duyệt căn ${u!.code}.` : `Đã trả lại căn ${u!.code}.`;
+  });
+  const remove = () => confirm(`Xoá căn ${u!.code}? Không khôi phục được.`) && act(async () => {
+    await api(`/admin/highrise-units/${u!.id}`, { method: 'DELETE' });
+    return `Đã xoá căn ${u!.code}.`;
+  });
 
+  const title = creating ? `Đăng căn hộ – ${b.name}` : `Căn ${u!.code} – ${floorName(u!.floor, b.podiumFloors)}, trục ${u!.axis}`;
   return (
-    <Dialog title={`Căn ${u.code} – ${floorName(u.floor, b.podiumFloors)}, trục ${u.axis}`} onClose={onClose}>
-      <form onSubmit={submit}>
-        <label>Trạng thái
+    <Dialog title={title} onClose={onClose}>
+      <form onSubmit={(e: FormEvent) => { e.preventDefault(); save(false); }}>
+        {!creating && wf !== 'published' && (
+          <p className={`alert ${wf === 'rejected' ? 'error' : 'info'}`}>
+            <b>{UNIT_WORKFLOW_LABEL[wf]}</b>{wf === 'rejected' && u!.reviewNote ? `: ${u!.reviewNote}` : wf === 'review' ? ' – chưa hiện trên trang Cao tầng.' : ' – chưa gửi duyệt, chưa hiện trên trang Cao tầng.'}
+          </p>
+        )}
+        {!creating && u!.agent && <p className="muted small" style={{ marginTop: 0 }}>Người đăng: <b>{u!.agent.name}</b>{u!.agent.phone ? ` · ${u!.agent.phone}` : ''}</p>}
+        {creating && (
+          <div className="row" style={{ gap: 10 }}>
+            <label style={{ flex: 1 }}>Tầng *
+              <select required value={v.floor} onChange={set('floor')}>
+                <option value="">– Chọn tầng –</option>
+                {Array.from({ length: b.floors }, (_, i) => i + 1).map((n) => <option key={n} value={n}>{floorName(n, b.podiumFloors)}</option>)}
+              </select>
+            </label>
+            <label style={{ flex: 1 }}>Trục căn *<input required maxLength={6} value={v.axis} onChange={set('axis')} placeholder="01, 05A…" /></label>
+          </div>
+        )}
+        <label>Trạng thái bán
           <select value={v.saleStatus} onChange={(e) => setV((x) => ({ ...x, saleStatus: e.target.value as SaleStatus }))}>
-            {SALE_STATUSES.map((s) => <option key={s} value={s}>{SALE_STATUS_LABEL[s]}</option>)}
+            {SALE_STATUSES.map((st) => <option key={st} value={st}>{SALE_STATUS_LABEL[st]}</option>)}
           </select>
         </label>
         <fieldset disabled={!full}>
           <div className="row" style={{ gap: 10 }}>
-            <label style={{ flex: 1 }}>Mã căn<input maxLength={40} value={v.code} onChange={set('code')} /></label>
+            <label style={{ flex: 1 }}>Mã căn<input maxLength={40} value={v.code} onChange={set('code')} placeholder={creating ? `Bỏ trống → ${b.code}-10-01` : ''} /></label>
             <label style={{ flex: 1 }}>Loại căn<input maxLength={30} value={v.unitType} onChange={set('unitType')} placeholder="2N2VS" /></label>
           </div>
           <div className="row" style={{ gap: 10 }}>
@@ -489,18 +591,28 @@ function UnitDialog({ u, b, full, onClose, onSaved }: { u: HighriseUnit; b: High
             <label style={{ flex: 1 }}>DT tim tường (m²)<input inputMode="decimal" value={v.areaGross} onChange={set('areaGross')} /></label>
           </div>
           <div className="row" style={{ gap: 10 }}>
-            <label style={{ flex: 1 }}>Hướng<input maxLength={60} value={v.direction} onChange={set('direction')} /></label>
-            <label style={{ flex: 1 }}>View<input maxLength={120} value={v.view} onChange={set('view')} /></label>
+            <label style={{ flex: 1 }}>Hướng<input maxLength={60} value={v.direction} onChange={set('direction')} placeholder="Đông Nam" /></label>
+            <label style={{ flex: 1 }}>View<input maxLength={120} value={v.view} onChange={set('view')} placeholder="Hồ, công viên…" /></label>
           </div>
           <label>Giá (VNĐ) <span className="muted">– VD 3,47 tỷ hoặc 3470000000</span><input value={v.price} onChange={set('price')} /></label>
           <label className="inline"><input type="checkbox" checked={v.pricePublic} onChange={(e) => setV((x) => ({ ...x, pricePublic: e.target.checked }))} /> Hiện giá cho khách (không chọn → “Liên hệ”)</label>
           <label>Ghi chú nội bộ<textarea rows={2} maxLength={500} value={v.note} onChange={set('note')} /></label>
         </fieldset>
-        {!full && <p className="muted small">Bạn chỉ được đổi trạng thái bán của căn hộ.</p>}
+        {!full && <p className="muted small">Căn do người khác đăng: bạn chỉ được đổi trạng thái bán.</p>}
+        {own && !canEdit && wf === 'published' && <p className="muted small">Đổi thông tin căn (ngoài trạng thái bán) thì căn phải chờ quản trị duyệt lại.</p>}
         {error && <p className="alert error">{error}</p>}
-        <div className="row" style={{ justifyContent: 'flex-end' }}>
+        <div className="row" style={{ justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+          {!creating && (canEdit || own) && <button type="button" className="btn danger" disabled={busy} onClick={remove} style={{ marginRight: 'auto' }}>Xoá căn</button>}
           <button type="button" className="btn" onClick={onClose}>Đóng</button>
-          <button className="btn primary" disabled={busy}>{busy ? 'Đang lưu…' : 'Lưu'}</button>
+          {canEdit && !creating && wf === 'review' && <button type="button" className="btn" disabled={busy} onClick={() => { const n = prompt(`Lý do trả lại căn ${u!.code}:`); if (n !== null) workflow('reject', n); }}>Trả lại</button>}
+          {canEdit && !creating && wf !== 'published' && <button type="button" className="btn primary" disabled={busy} onClick={() => workflow('approve')}>Duyệt</button>}
+          {creating && !canEdit ? <>
+            <button className="btn" disabled={busy}>{busy ? 'Đang lưu…' : 'Lưu nháp'}</button>
+            <button type="button" className="btn primary" disabled={busy} onClick={(e) => { const fm = (e.currentTarget as HTMLButtonElement).form; if (fm && !fm.reportValidity()) return; save(true); }}>Gửi duyệt</button>
+          </> : <>
+            {own && !canEdit && (wf === 'draft' || wf === 'rejected') && <button type="button" className="btn primary" disabled={busy} onClick={() => save(true)}>Lưu & gửi duyệt</button>}
+            <button className={`btn${own && !canEdit && (wf === 'draft' || wf === 'rejected') ? '' : ' primary'}`} disabled={busy}>{busy ? 'Đang lưu…' : creating ? 'Đăng căn' : 'Lưu'}</button>
+          </>}
         </div>
       </form>
     </Dialog>

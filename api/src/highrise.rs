@@ -1,7 +1,9 @@
 //! Cao tầng: tòa chung cư (khối 3D theo số tầng), căn hộ theo tầng × trục, ảnh mặt bằng tầng / layout căn.
 //! Công khai: GET /highrise (các tòa đã đăng), GET /highrise/buildings/:id (căn + ảnh), GET /highrise-images/:id.
 //! Quản trị: tạo/sửa/xoá tòa (property.publish / property.delete), nhập bảng căn (dòng đọc từ Excel/CSV ở trình duyệt),
-//! sửa từng căn (Kinh doanh – property.status – chỉ đổi trạng thái bán), ảnh mặt bằng/layout.
+//! sửa từng căn (Kinh doanh – property.status – đổi trạng thái bán), ảnh mặt bằng/layout.
+//! Kinh doanh (property.manage) tự đăng căn: Nháp → Gửi duyệt → quản trị (property.publish) Duyệt / Trả lại.
+//! Chỉ căn đã duyệt (status = published) hiện ngoài trang; Kinh doanh chỉ sửa/xoá căn do mình đăng.
 use serde_json::{json, Map, Value};
 use worker::Response;
 
@@ -9,6 +11,7 @@ use crate::auth::{has_permission, AuthUser};
 use crate::core::*;
 use crate::geom::parse_geometry;
 use crate::p;
+use crate::properties::avatar_url;
 use crate::storage::{self, Magic, Serve};
 use crate::util::{clean_text, match_enum, parse_loose_number, parse_price_vnd, parse_yes_no};
 
@@ -30,14 +33,18 @@ pub const SALE_STATUS: EnumItems = &[
 
 const B_COLS: &str = "b.id, b.project_id, p.name AS project_name, b.code, b.name, b.block, b.floors, b.podium_floors, b.floor_height,
   b.footprint, b.description, b.status, b.sort_order, b.updated_at,
-  (SELECT count(*) FROM hr_units u WHERE u.building_id = b.id) AS unit_count,
-  (SELECT count(*) FROM hr_units u WHERE u.building_id = b.id AND u.sale_status = 'available') AS available_count,
-  (SELECT min(u.price) FROM hr_units u WHERE u.building_id = b.id AND u.sale_status = 'available' AND u.price_public = 1 AND u.price > 0) AS price_from";
+  (SELECT count(*) FROM hr_units u WHERE u.building_id = b.id AND u.status = 'published') AS unit_count,
+  (SELECT count(*) FROM hr_units u WHERE u.building_id = b.id AND u.status = 'published' AND u.sale_status = 'available') AS available_count,
+  (SELECT min(u.price) FROM hr_units u WHERE u.building_id = b.id AND u.status = 'published' AND u.sale_status = 'available' AND u.price_public = 1 AND u.price > 0) AS price_from,
+  (SELECT count(*) FROM hr_units u WHERE u.building_id = b.id AND u.status = 'review') AS review_count";
 const B_FROM: &str = "hr_buildings b JOIN projects p ON p.id = b.project_id";
 const B_ORDER: &str = "ORDER BY p.sort_order IS NULL, p.sort_order, p.name, b.sort_order IS NULL, b.sort_order, b.code";
 
 const U_COLS: &str = "u.id, u.floor, u.axis, u.code, u.unit_type, u.area_net, u.area_gross, u.direction, u.view, u.price, u.price_public,
-  u.sale_status, u.note, u.updated_at";
+  u.sale_status, u.note, u.updated_at, u.status, u.created_by, u.review_note";
+pub const UNIT_WORKFLOW: [&str; 4] = ["draft", "review", "published", "rejected"];
+/// Người đăng căn (Kinh doanh) – hiện tên + SĐT ngoài trang để khách gọi thẳng.
+const U_AGENT: &str = "LEFT JOIN users cu ON cu.id = u.created_by AND cu.is_active = 1 AND cu.role <> 'CUSTOMER'";
 const I_COLS: &str = "i.id, i.kind, i.title, i.floor_from, i.floor_to, i.axes, i.width, i.height, i.sort_order, i.placement";
 
 fn building_json(r: &Value) -> Value {
@@ -46,6 +53,7 @@ fn building_json(r: &Value) -> Value {
         "block": r.os("block"), "floors": r.i("floors"), "podiumFloors": r.i("podium_floors"), "floorHeight": num(r.f("floor_height")),
         "footprint": r.j("footprint", Value::Null), "description": r.os("description"), "status": r.s("status"), "sortOrder": r.oi("sort_order"),
         "unitCount": r.i("unit_count"), "availableCount": r.i("available_count"), "priceFrom": onum(r.of("price_from")),
+        "reviewCount": r.i("review_count"),
         "updatedAt": r.s("updated_at"),
     })
 }
@@ -57,10 +65,14 @@ fn unit_json(r: &Value, admin: bool) -> Value {
         "areaNet": onum(r.of("area_net")), "areaGross": onum(r.of("area_gross")), "direction": r.os("direction"), "view": r.os("view"),
         "price": if admin || public_price { onum(r.of("price")) } else { Value::Null }, "pricePublic": public_price,
         "saleStatus": r.s("sale_status"),
+        "agent": r.os("agent_name").map(|n| json!({ "name": n, "phone": r.os("agent_phone"), "avatarUrl": avatar_url(&r.s("agent_id"), r.os("agent_avatar")) })).unwrap_or(Value::Null),
     });
     if admin {
         v["note"] = json!(r.os("note"));
         v["updatedAt"] = json!(r.s("updated_at"));
+        v["status"] = json!(r.os("status").unwrap_or_else(|| "published".into()));
+        v["createdBy"] = json!(r.os("created_by"));
+        v["reviewNote"] = json!(r.os("review_note"));
     }
     v
 }
@@ -83,7 +95,13 @@ fn image_json(r: &Value) -> Value {
 }
 
 async fn units_and_images(c: &Ctx, id: &str, admin: bool) -> ApiResult<(Vec<Value>, Vec<Value>)> {
-    let units = query(&c.db, &format!("SELECT {U_COLS} FROM hr_units u WHERE u.building_id = ? ORDER BY u.floor DESC, u.axis"), &p![id]).await?;
+    let only_published = if admin { "" } else { " AND u.status = 'published'" };
+    let units = query(
+        &c.db,
+        &format!("SELECT {U_COLS}, cu.id AS agent_id, cu.full_name AS agent_name, cu.phone AS agent_phone, cu.avatar_updated_at AS agent_avatar FROM hr_units u {U_AGENT} WHERE u.building_id = ?{only_published} ORDER BY u.floor DESC, u.axis"),
+        &p![id],
+    )
+    .await?;
     let images = query(
         &c.db,
         &format!("SELECT {I_COLS} FROM hr_images i WHERE i.building_id = ? ORDER BY i.kind, i.sort_order, i.floor_from, i.created_at"),
@@ -613,7 +631,7 @@ async fn load_unit(c: &Ctx, u: &AuthUser, id: &str) -> ApiResult<Value> {
     }
     let Some(r) = first(
         &c.db,
-        &format!("SELECT {U_COLS}, u.building_id, b.project_id, b.floors FROM hr_units u JOIN hr_buildings b ON b.id = u.building_id WHERE u.id = ?"),
+        &format!("SELECT {U_COLS}, u.building_id, b.project_id, b.floors, b.code AS building_code, cu.id AS agent_id, cu.full_name AS agent_name, cu.phone AS agent_phone, cu.avatar_updated_at AS agent_avatar FROM hr_units u JOIN hr_buildings b ON b.id = u.building_id {U_AGENT} WHERE u.id = ?"),
         &p![id],
     )
     .await?
@@ -626,16 +644,26 @@ async fn load_unit(c: &Ctx, u: &AuthUser, id: &str) -> ApiResult<Value> {
     Ok(r)
 }
 
-/// Sửa một căn. Kinh doanh (property.status) chỉ đổi trạng thái bán; quản trị (property.publish) sửa mọi trường.
+/// Căn do chính người này đăng (Kinh doanh sửa/xoá được).
+fn is_own(u: &AuthUser, row: &Value) -> bool {
+    has_permission(&u.role, "property.manage") && row.os("created_by").as_deref() == Some(u.id.as_str())
+}
+
+/// Sửa một căn. Quản trị (property.publish) sửa mọi trường; Kinh doanh sửa mọi trường của căn mình đăng
+/// (căn đã duyệt mà đổi thông tin → về Chờ duyệt), căn của người khác chỉ đổi trạng thái bán.
 pub async fn update_unit(c: &mut Ctx, id: &str) -> ApiResult<Response> {
     let u = c.require("property.status")?;
     let row = load_unit(c, &u, id).await?;
     let body = c.body().await?;
     let Some(obj) = body.as_object() else { return bad("Body phải là JSON object") };
     let full = has_permission(&u.role, "property.publish");
-    if !full && obj.keys().any(|k| k != "saleStatus") {
-        return forbidden("Bạn chỉ được đổi trạng thái bán của căn hộ");
+    let own = is_own(&u, &row);
+    let info_change = obj.keys().any(|k| k != "saleStatus");
+    if !full && !own && info_change {
+        return forbidden("Bạn chỉ được đổi trạng thái bán của căn hộ do người khác đăng");
     }
+    let obj = { let mut o = obj.clone(); o.remove("status"); o.remove("reviewNote"); o };
+    let obj = &obj;
     // Dùng lại bộ đọc dòng nhập: ghép giá trị cũ để kiểm tra tầng/trục
     let mut merged = Map::new();
     merged.insert("floor".into(), json!(row.i("floor").to_string()));
@@ -677,6 +705,15 @@ pub async fn update_unit(c: &mut Ctx, id: &str) -> ApiResult<Response> {
     if sets.is_empty() {
         return json_ok(&unit_json(&row, true));
     }
+    // Kinh doanh đổi thông tin căn đã duyệt / bị trả lại → quản trị xem lại
+    let wf_before = row.os("status").unwrap_or_else(|| "published".into());
+    if !full && info_change {
+        match wf_before.as_str() {
+            "published" => sets.push("status = 'review'".into()),
+            "rejected" => sets.push("status = 'draft'".into()),
+            _ => {}
+        }
+    }
     sets.push("updated_by = ?".into());
     sets.push("updated_at = ?".into());
     params.extend(p![&u.id, now_iso(), id]);
@@ -700,6 +737,123 @@ pub async fn update_unit(c: &mut Ctx, id: &str) -> ApiResult<Response> {
         other => other,
     })?;
     json_ok(&unit_json(&load_unit(c, &u, id).await?, true))
+}
+
+/// Body (giá trị dạng chữ hoặc số như form) → dòng chữ cho parse_unit_row.
+fn body_as_row(obj: &Map<String, Value>) -> ApiResult<Value> {
+    let mut m = Map::new();
+    for (k, v) in obj {
+        let s = match v {
+            Value::Null => String::new(),
+            Value::Bool(b) => if *b { "có".into() } else { "không".into() },
+            Value::Number(n) => n.to_string(),
+            Value::String(s) => s.clone(),
+            _ => return bad(format!("{k} không hợp lệ")),
+        };
+        m.insert(k.clone(), json!(s));
+    }
+    Ok(Value::Object(m))
+}
+
+/// Đăng một căn mới (form). Kinh doanh: lưu Nháp, hoặc gửi duyệt luôn khi submit = true; quản trị: đăng ngay.
+pub async fn create_unit(c: &mut Ctx, id: &str) -> ApiResult<Response> {
+    let u = c.require("property.manage")?;
+    let b_row = load_building(c, &u, id).await?;
+    let body = c.body().await?;
+    let Some(obj) = body.as_object() else { return bad("Body phải là JSON object") };
+    let ur = parse_unit_row(&body_as_row(obj)?, b_row.i("floors")).map_err(ApiError::BadRequest)?;
+    let full = has_permission(&u.role, "property.publish");
+    let submit = obj.get("submit").and_then(Value::as_bool).unwrap_or(false);
+    let status = if full { "published" } else if submit { "review" } else { "draft" };
+    let now = now_iso();
+    let uid = new_id();
+    let code = ur.code.clone().unwrap_or_else(|| default_code(&b_row.s("code"), ur.floor, &ur.axis));
+    let mut cols = vec!["id", "building_id", "floor", "axis", "code", "status", "created_by", "updated_by", "created_at", "updated_at"];
+    let mut params = p![&uid, id, ur.floor, &ur.axis, &code, status, &u.id, &u.id, &now, &now];
+    for (k, v) in &ur.fields {
+        cols.push(k);
+        params.push(v.clone());
+    }
+    batch(
+        &c.db,
+        vec![
+            (format!("INSERT INTO hr_units ({}) VALUES ({})", cols.join(", "), placeholders(cols.len())), params),
+            c.audit_stmt(Some(&u.id), "highrise.unit_create", "project", Some(&b_row.s("project_id")), json!({ "buildingId": id, "unit": code, "status": status })),
+        ],
+    )
+    .await
+    .map_err(|e| match e {
+        ApiError::Conflict(_) => ApiError::Conflict(format!("Tầng {} trục {} hoặc mã căn {code} đã có căn khác", ur.floor, ur.axis)),
+        other => other,
+    })?;
+    let out = unit_json(&load_unit(c, &u, &uid).await?, true);
+    Ok(Response::from_json(&out)?.with_status(201))
+}
+
+/// Quy trình duyệt căn: submit (Kinh doanh gửi duyệt căn của mình), approve / reject (quản trị).
+pub async fn unit_workflow(c: &mut Ctx, id: &str) -> ApiResult<Response> {
+    let u = c.require("property.manage")?;
+    let row = load_unit(c, &u, id).await?;
+    let body = c.body().await?;
+    let action = body.get("action").and_then(Value::as_str).unwrap_or("");
+    let note = clean_text(body.get("note").and_then(Value::as_str).unwrap_or(""));
+    if note.chars().count() > 500 {
+        return bad("Lý do tối đa 500 ký tự");
+    }
+    let full = has_permission(&u.role, "property.publish");
+    let st = row.os("status").unwrap_or_else(|| "published".into());
+    let next = match action {
+        "submit" => {
+            if !full && !is_own(&u, &row) {
+                return forbidden("Bạn chỉ gửi duyệt được căn do mình đăng");
+            }
+            if st != "draft" && st != "rejected" {
+                return conflict("Chỉ gửi duyệt được căn đang ở Nháp hoặc bị trả lại");
+            }
+            "review"
+        }
+        "approve" | "reject" => {
+            if !full {
+                return forbidden("Chỉ quản trị được duyệt căn");
+            }
+            if st == "published" {
+                return conflict("Căn đã được duyệt");
+            }
+            if action == "approve" { "published" } else { "rejected" }
+        }
+        _ => return bad("action phải là submit, approve hoặc reject"),
+    };
+    let review_note: Option<String> = (next == "rejected" && !note.is_empty()).then_some(note);
+    batch(
+        &c.db,
+        vec![
+            (
+                "UPDATE hr_units SET status = ?, review_note = ?, updated_by = ?, updated_at = ? WHERE id = ?".into(),
+                p![next, review_note, &u.id, now_iso(), id],
+            ),
+            c.audit_stmt(Some(&u.id), &format!("highrise.unit_{action}"), "project", Some(&row.s("project_id")), json!({ "buildingId": row.s("building_id"), "unit": row.s("code"), "from": st, "to": next })),
+        ],
+    )
+    .await?;
+    json_ok(&unit_json(&load_unit(c, &u, id).await?, true))
+}
+
+/// Xoá một căn: quản trị xoá mọi căn, Kinh doanh xoá căn do mình đăng.
+pub async fn delete_unit(c: &mut Ctx, id: &str) -> ApiResult<Response> {
+    let u = c.require("property.manage")?;
+    let row = load_unit(c, &u, id).await?;
+    if !has_permission(&u.role, "property.publish") && !is_own(&u, &row) {
+        return forbidden("Bạn chỉ xoá được căn do mình đăng");
+    }
+    batch(
+        &c.db,
+        vec![
+            ("DELETE FROM hr_units WHERE id = ?".into(), p![id]),
+            c.audit_stmt(Some(&u.id), "highrise.unit_delete", "project", Some(&row.s("project_id")), json!({ "buildingId": row.s("building_id"), "unit": row.s("code") })),
+        ],
+    )
+    .await?;
+    json_ok(&json!({ "ok": true }))
 }
 
 /// Xoá căn: { ids: [...] } hoặc { all: true } (xoá cả bảng căn của tòa).

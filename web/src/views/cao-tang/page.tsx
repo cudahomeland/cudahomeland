@@ -10,6 +10,7 @@ import { geometryBBox } from '@/lib/property';
 import { axesOf, floorName, fmtM2, fmtUnitPrice, UNIT_STATUS_COLOR } from '@/lib/highrise';
 import { SocialLinksBar } from '@/components/Social';
 import { ConsultCard } from '@/components/ConsultCard';
+import { AgentBox } from '@/components/AgentContact';
 import NavDial from '@/components/NavDial';
 import { useBottomSheet } from '@/components/useBottomSheet';
 
@@ -497,6 +498,7 @@ function UnitPanel({ d, u, onClose, onZoom }: { d: HighriseBuildingDetail; u: Hi
   const plan = floorPlansFor(d.images, u.floor)[0];
   const perM2 = u.price && u.areaNet ? u.price / u.areaNet : null;
   const [copied, setCopied] = useState(false);
+  const [agentNote, setAgentNote] = useState<string | null>(null);
   const share = async () => {
     const url = window.location.href;
     try {
@@ -538,6 +540,8 @@ function UnitPanel({ d, u, onClose, onZoom }: { d: HighriseBuildingDetail; u: Hi
             <span>🔍 Mặt bằng tầng {u.floor} – căn trục {u.axis}</span>
           </button>
         )}
+        {u.agent && <AgentBox agent={u.agent} onNote={setAgentNote} />}
+        {agentNote && <p className="muted small" role="status">{agentNote}</p>}
         <button type="button" className="btn small ghost hr-share" onClick={share}>{copied ? '✓ Đã sao chép link' : '🔗 Chia sẻ căn này'}</button>
         <ConsultCard key={u.id} projects={[{ id: d.projectId, name: d.projectName }]} articleTitle={u.code}
           title="Nhận tư vấn căn này" lead={`Để lại SĐT nhận báo giá căn ${u.code}`}

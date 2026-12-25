@@ -59,7 +59,7 @@ export default function AdminHighrisePage() {
                   <td><Link href={`/admin/highrise/${b.id}`}><b>{b.name}</b></Link><br /><small className="muted">{b.code}{b.block ? ` · ${b.block}` : ''}</small></td>
                   <td>{b.projectName}</td>
                   <td>{b.floors}{b.podiumFloors ? <small className="muted"> ({b.podiumFloors} đế)</small> : null}</td>
-                  <td>{b.unitCount} <small className="muted">· còn {b.availableCount}</small></td>
+                  <td>{b.unitCount} <small className="muted">· còn {b.availableCount}</small>{!!b.reviewCount && <> <span className="badge s-review">{b.reviewCount} chờ duyệt</span></>}</td>
                   <td>{b.priceFrom ? fmtUnitPrice(b.priceFrom) : '—'}</td>
                   <td>{b.footprint ? '✓' : <span className="muted">Chưa vẽ</span>}</td>
                   <td>{b.status === 'published' ? <span className="badge s-published">Đã đăng</span> : <span className="badge s-draft">Nháp</span>}</td>
