@@ -1365,3 +1365,6 @@ a.ct-item:hover { border-color: var(--accent); transform: translateY(-1px); tran
 .hr-img figcaption, .hr-img-edit { display: flex; flex-direction: column; gap: 4px; padding: 8px; font-size: 13px; }
 .hr-img figcaption small { color: var(--muted); }
 .hr-img-edit input { padding: 5px 7px; font-size: 13px; min-width: 0; width: 100%; }
+.hr-axis-fields { border: 0; padding: 0; margin: 0; min-width: 0; }
+.hr-axis-fields:disabled input, .hr-axis-fields:disabled select { background: #f1f5f9; color: #475569; cursor: not-allowed; }
+.hr-axis-fields:disabled input::placeholder { color: transparent; }

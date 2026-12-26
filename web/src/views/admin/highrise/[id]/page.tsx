@@ -10,7 +10,7 @@ import { SALE_STATUSES, SALE_STATUS_LABEL, UNIT_WORKFLOW_LABEL, type UnitWorkflo
 import { api, upload } from '@/lib/api';
 import { baseStyle } from '@/lib/imagery';
 import { geometryBBox } from '@/lib/property';
-import { axesOf, floorName, fmtM2, fmtUnitPrice, readUnitFile, UNIT_STATUS_COLOR, unitTemplateCsv, type UnitImportRow } from '@/lib/highrise';
+import { axesOf, floorName, fmtM2, fmtUnitPrice, normAxis, readUnitFile, UNIT_STATUS_COLOR, UNIT_TYPES, unitCode, unitTemplateCsv, type UnitImportRow } from '@/lib/highrise';
 import { formatArea, ringAreaM2, ringFromBoundary, useBoundaryDraw } from '@/components/useBoundaryDraw';
 import { useAuth, useCan } from '../../auth-context';
 import { Dialog } from '../../password-dialogs';
@@ -400,7 +400,7 @@ function UnitsCard({ b, canEdit, canAdd, meId, reload, run }: {
         <div className="hr-import">
           <p className="small" style={{ margin: 0 }}>
             Nhập từ <b>Excel (.xlsx)</b> hoặc CSV. Cột bắt buộc: <b>Tầng</b>, <b>Trục</b>. Các cột khác: Mã căn, Loại căn, DT thông thủy, DT tim tường, Hướng, View, Giá, Hiện giá (Có/Không), Trạng thái, Ghi chú.
-            Căn đã có (cùng tầng + trục) được cập nhật; ô trống giữ nguyên giá trị cũ. Bỏ trống mã căn → tự đặt <code>{b.code}-10-01</code>.
+            Căn đã có (cùng tầng + trục) được cập nhật; ô trống giữ nguyên giá trị cũ. Bỏ trống mã căn → tự đặt <code>{unitCode(b.code, 10, '01')}</code>.
           </p>
           <div className="row">
             <button type="button" className="btn small ghost" onClick={() => download(false)}>⬇ Tải file mẫu</button>
@@ -511,7 +511,7 @@ function UnitsCard({ b, canEdit, canAdd, meId, reload, run }: {
  * Quản trị sửa mọi căn và duyệt; Kinh doanh sửa căn mình đăng (gửi duyệt), căn người khác chỉ đổi trạng thái bán.
  */
 function UnitDialog({ u, init, b, canEdit, canAdd, meId, onClose, onSaved }: {
-  u: HighriseUnit | null; init?: { floor?: number; axis?: string }; b: HighriseBuilding; canEdit: boolean; canAdd: boolean; meId: string;
+  u: HighriseUnit | null; init?: { floor?: number; axis?: string }; b: HighriseBuildingDetail; canEdit: boolean; canAdd: boolean; meId: string;
   onClose: () => void; onSaved: (msg: string) => void;
 }) {
   const creating = !u;
@@ -528,6 +528,24 @@ function UnitDialog({ u, init, b, canEdit, canAdd, meId, onClose, onSaved }: {
   const [error, setError] = useState<string | null>(null);
   const set = (k: keyof typeof v) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => setV((x) => ({ ...x, [k]: e.target.value }));
 
+  // Đăng căn mới: chọn trục → lấy thông tin căn cùng trục ở tầng gần nhất (đỡ nhập lại); Kinh doanh chỉ nhập giá
+  const axisN = normAxis(v.axis);
+  const floorN = Number(v.floor) || 0;
+  const tpl = useMemo(() => {
+    if (!creating || !axisN) return null;
+    const same = b.units.filter((x) => x.axis === axisN && x.floor !== floorN);
+    same.sort((x, y) => Number(x.status !== 'published') - Number(y.status !== 'published') || Math.abs(x.floor - floorN) - Math.abs(y.floor - floorN));
+    return same[0] ?? null;
+  }, [creating, axisN, floorN, b.units]);
+  useEffect(() => {
+    if (!tpl) return;
+    setV((x) => ({ ...x, unitType: tpl.unitType ?? '', areaNet: tpl.areaNet?.toString().replace('.', ',') ?? '', areaGross: tpl.areaGross?.toString().replace('.', ',') ?? '',
+      direction: tpl.direction ?? '', view: tpl.view ?? '' }));
+  }, [tpl]);
+  const axisLocked = creating && !canEdit && !!tpl; // Kinh doanh: thông tin căn theo trục, không sửa
+  const autoCode = floorN && axisN ? unitCode(b.code, floorN, axisN) : '';
+  const typeOptions = v.unitType && !UNIT_TYPES.includes(v.unitType) ? [v.unitType, ...UNIT_TYPES] : UNIT_TYPES;
+
   async function act(fn: () => Promise<string>) {
     setBusy(true); setError(null);
     try { onSaved(await fn()); } catch (err) { setError((err as Error).message); setBusy(false); }
@@ -535,7 +553,7 @@ function UnitDialog({ u, init, b, canEdit, canAdd, meId, onClose, onSaved }: {
   const fields = () => { const { floor: _f, axis: _a, ...rest } = v; return rest; };
   const save = (submit: boolean) => act(async () => {
     if (creating) {
-      const r = await api<HighriseUnit>(`/admin/highrise/${b.id}/units`, { method: 'POST', body: { ...v, submit } });
+      const r = await api<HighriseUnit>(`/admin/highrise/${b.id}/units`, { method: 'POST', body: { ...v, code: '', submit } });
       return r.status === 'published' ? `Đã đăng căn ${r.code}.` : submit ? `Đã gửi duyệt căn ${r.code}. Căn hiện trên trang Cao tầng sau khi quản trị duyệt.` : `Đã lưu nháp căn ${r.code}.`;
     }
     const body = full ? fields() : { saleStatus: v.saleStatus };
@@ -573,8 +591,15 @@ function UnitDialog({ u, init, b, canEdit, canAdd, meId, onClose, onSaved }: {
                 {Array.from({ length: b.floors }, (_, i) => i + 1).map((n) => <option key={n} value={n}>{floorName(n, b.podiumFloors)}</option>)}
               </select>
             </label>
-            <label style={{ flex: 1 }}>Trục căn *<input required maxLength={6} value={v.axis} onChange={set('axis')} placeholder="01, 05A…" /></label>
+            <label style={{ flex: 1 }}>Trục căn *<input required maxLength={6} list="hr-axes" value={v.axis} onChange={set('axis')} placeholder="01, 05A…" /></label>
+            <datalist id="hr-axes">{axesOf(b.units).map((a) => <option key={a} value={a} />)}</datalist>
           </div>
+        )}
+        {creating && (
+          <p className="muted small" style={{ marginTop: 0 }}>
+            Mã căn tự sinh: <b>{autoCode || `${b.code} + tầng + trục`}</b>
+            {tpl ? <> · Thông tin căn lấy theo căn <b>{tpl.code}</b> cùng trục{axisLocked ? ' – bạn chỉ cần nhập giá' : ''}.</> : axisN ? ' · Trục này chưa có căn nào: nhập thông tin căn bên dưới.' : ''}
+          </p>
         )}
         <label>Trạng thái bán
           <select value={v.saleStatus} onChange={(e) => setV((x) => ({ ...x, saleStatus: e.target.value as SaleStatus }))}>
@@ -582,9 +607,15 @@ function UnitDialog({ u, init, b, canEdit, canAdd, meId, onClose, onSaved }: {
           </select>
         </label>
         <fieldset disabled={!full}>
+          <fieldset disabled={axisLocked} className="hr-axis-fields">
           <div className="row" style={{ gap: 10 }}>
-            <label style={{ flex: 1 }}>Mã căn<input maxLength={40} value={v.code} onChange={set('code')} placeholder={creating ? `Bỏ trống → ${b.code}-10-01` : ''} /></label>
-            <label style={{ flex: 1 }}>Loại căn<input maxLength={30} value={v.unitType} onChange={set('unitType')} placeholder="2N2VS" /></label>
+            {!creating && <label style={{ flex: 1 }}>Mã căn<input maxLength={40} value={v.code} onChange={set('code')} /></label>}
+            <label style={{ flex: 1 }}>Loại căn
+              <select value={v.unitType} onChange={set('unitType')}>
+                <option value="">– Chọn loại căn –</option>
+                {typeOptions.map((t) => <option key={t} value={t}>{t}</option>)}
+              </select>
+            </label>
           </div>
           <div className="row" style={{ gap: 10 }}>
             <label style={{ flex: 1 }}>DT thông thủy (m²)<input inputMode="decimal" value={v.areaNet} onChange={set('areaNet')} /></label>
@@ -594,6 +625,7 @@ function UnitDialog({ u, init, b, canEdit, canAdd, meId, onClose, onSaved }: {
             <label style={{ flex: 1 }}>Hướng<input maxLength={60} value={v.direction} onChange={set('direction')} placeholder="Đông Nam" /></label>
             <label style={{ flex: 1 }}>View<input maxLength={120} value={v.view} onChange={set('view')} placeholder="Hồ, công viên…" /></label>
           </div>
+          </fieldset>
           <label>Giá (VNĐ) <span className="muted">– VD 3,47 tỷ hoặc 3470000000</span><input value={v.price} onChange={set('price')} /></label>
           <label className="inline"><input type="checkbox" checked={v.pricePublic} onChange={(e) => setV((x) => ({ ...x, pricePublic: e.target.checked }))} /> Hiện giá cho khách (không chọn → “Liên hệ”)</label>
           <label>Ghi chú nội bộ<textarea rows={2} maxLength={500} value={v.note} onChange={set('note')} /></label>

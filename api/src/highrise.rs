@@ -493,9 +493,13 @@ fn parse_unit_row(row: &Value, max_floor: i64) -> Result<UnitRow, String> {
     Ok(UnitRow { floor, axis, code, fields: f })
 }
 
+/// Mã căn tự sinh: mã tòa + tầng + trục, VD "B1.2 CHC01" tầng 9 trục 07 → "B1.2 CHC01 907".
 fn default_code(building_code: &str, floor: i64, axis: &str) -> String {
-    format!("{building_code}-{floor:02}-{axis}")
+    format!("{building_code} {floor}{axis}")
 }
+
+/// Thông tin căn lấy theo trục (cùng trục ở tầng gần nhất): loại căn, diện tích, hướng, view.
+const AXIS_FIELDS: [&str; 5] = ["unit_type", "area_net", "area_gross", "direction", "view"];
 
 /// Nhập bảng căn: { rows: [{floor, axis, code, unitType, areaNet, areaGross, direction, view, price, pricePublic, saleStatus, note}],
 /// replace?: bool }. Căn đã có (cùng tầng + trục) được cập nhật, căn mới được thêm; replace = xoá căn không có trong file.
@@ -761,8 +765,28 @@ pub async fn create_unit(c: &mut Ctx, id: &str) -> ApiResult<Response> {
     let b_row = load_building(c, &u, id).await?;
     let body = c.body().await?;
     let Some(obj) = body.as_object() else { return bad("Body phải là JSON object") };
-    let ur = parse_unit_row(&body_as_row(obj)?, b_row.i("floors")).map_err(ApiError::BadRequest)?;
+    let mut ur = parse_unit_row(&body_as_row(obj)?, b_row.i("floors")).map_err(ApiError::BadRequest)?;
     let full = has_permission(&u.role, "property.publish");
+    if !full {
+        // Kinh doanh chỉ nhập giá: mã căn tự sinh, thông tin căn lấy theo căn cùng trục (nếu trục đã có căn)
+        ur.code = None;
+        let tpl = first(
+            &c.db,
+            "SELECT unit_type, area_net, area_gross, direction, view FROM hr_units WHERE building_id = ? AND axis = ? ORDER BY status <> 'published', abs(floor - ?) LIMIT 1",
+            &p![id, &ur.axis, ur.floor],
+        )
+        .await?;
+        if let Some(t) = tpl {
+            ur.fields.retain(|(k, _)| !AXIS_FIELDS.contains(k));
+            for k in AXIS_FIELDS {
+                match &t[k] {
+                    Value::String(v) => ur.fields.push((k, v.clone().into())),
+                    Value::Number(n) => if let Some(x) = n.as_f64() { ur.fields.push((k, x.into())) },
+                    _ => {}
+                }
+            }
+        }
+    }
     let submit = obj.get("submit").and_then(Value::as_bool).unwrap_or(false);
     let status = if full { "published" } else if submit { "review" } else { "draft" };
     let now = now_iso();
@@ -1133,6 +1157,7 @@ mod tests {
         assert_eq!(get("sale_status").as_deref(), Some("S(\"available\")"));
         assert!(parse_unit_row(&json!({ "floor": "25", "axis": "01" }), 19).is_err());
         assert!(parse_unit_row(&json!({ "floor": "2", "axis": "01", "saleStatus": "abc" }), 19).is_err());
-        assert_eq!(default_code("HH03A", 3, "05A"), "HH03A-03-05A");
+        assert_eq!(default_code("HH03A", 3, "05A"), "HH03A 305A");
+        assert_eq!(default_code("B1.2 CHC01", 9, "07"), "B1.2 CHC01 907");
     }
 }

@@ -96,9 +96,9 @@ test('máy tính: chọn tòa trên danh sách → tầng → căn; bảng hàng
   await expect(page.locator('.hr-unit')).toHaveCount(2);
   await page.locator('.hr-chips button', { hasText: 'Tất cả' }).click();
   // căn 05: có giá + layout
-  await page.locator('.hr-unit', { hasText: '-24-05' }).click();
+  await page.locator('.hr-unit', { hasText: ' 2405' }).click();
   const panel = page.locator('.hr-unit-panel');
-  await expect(panel.getByRole('heading', { name: /-24-05/ })).toBeVisible();
+  await expect(panel.getByRole('heading', { name: / 2405/ })).toBeVisible();
   await expect(panel.locator('.hr-price')).toContainText('tỷ');
   await expect(panel.getByText('DT thông thủy')).toBeVisible();
   await expect(panel.locator('.hr-plan img')).toBeVisible();
@@ -106,7 +106,7 @@ test('máy tính: chọn tòa trên danh sách → tầng → căn; bảng hàng
   await page.waitForTimeout(1500);
   await page.screenshot({ path: 'test-results/highrise-desktop.png' });
   // căn 04: giá ẩn → Liên hệ
-  await page.locator('.hr-unit', { hasText: '-24-04' }).click();
+  await page.locator('.hr-unit', { hasText: ' 2404' }).click();
   await expect(panel.locator('.hr-price')).toHaveText(/Liên hệ|Đã bán/);
   const shareUrl = page.url();
   expect(shareUrl).toMatch(/toa=.*tang=24.*can=/);
@@ -117,13 +117,13 @@ test('máy tính: chọn tòa trên danh sách → tầng → căn; bảng hàng
   await expect(dlg.locator('tbody tr')).toHaveCount(22);
   await page.screenshot({ path: 'test-results/highrise-matrix.png' });
   await dlg.locator('tbody tr', { has: page.locator('th', { hasText: /^10$/ }) }).locator('.hr-cell').nth(2).click();
-  await expect(panel.getByRole('heading', { name: /-10-03/ })).toBeVisible();
+  await expect(panel.getByRole('heading', { name: / 1003/ })).toBeVisible();
   await expect(page.getByLabel('Chọn tầng')).toHaveValue('10');
 
   // mở link chia sẻ ở thẻ mới → đúng tòa, tầng, căn
   const p2 = await page.context().newPage();
   await p2.goto(shareUrl.replace(/^https?:\/\/[^/]+/, ''));
-  await expect(p2.locator('.hr-unit-panel').getByRole('heading', { name: /-24-04/ })).toBeVisible();
+  await expect(p2.locator('.hr-unit-panel').getByRole('heading', { name: / 2404/ })).toBeVisible();
   await expect(p2.getByLabel('Chọn tầng')).toHaveValue('24');
   expect(errors).toEqual([]);
 });
@@ -328,17 +328,19 @@ test('Kinh doanh đăng căn trong quản trị → quản trị duyệt → tra
   const dlg = sp.getByRole('dialog');
   await expect(dlg.getByLabel('Tầng *')).toHaveValue('8');
   await expect(dlg.getByLabel('Trục căn *')).toHaveValue('02');
-  await dlg.getByLabel('Loại căn').fill('3N2VS');
-  await dlg.getByLabel('DT thông thủy (m²)').fill('82,5');
-  await dlg.getByLabel('Hướng').fill('Đông Nam');
+  // trục 02 đã có căn ở tầng 5 → tự điền loại căn, khoá thông tin; mã căn tự sinh; chỉ nhập giá
+  await expect(dlg).toContainText(`Mã căn tự sinh: ${code} 802`);
+  await expect(dlg.getByLabel('Loại căn')).toHaveValue('2N2VS');
+  await expect(dlg.getByLabel('Loại căn')).toBeDisabled();
+  await expect(dlg.getByLabel('Hướng')).toBeDisabled();
   await dlg.getByLabel(/^Giá/).fill('4,15 tỷ');
   await sp.screenshot({ path: 'test-results/highrise-sales-add.png' });
   await dlg.getByRole('button', { name: 'Gửi duyệt' }).click();
-  await expect(sp.getByText(`Đã gửi duyệt căn ${code}-08-02`)).toBeVisible();
+  await expect(sp.getByText(`Đã gửi duyệt căn ${code} 802`)).toBeVisible();
   await expect(sp.locator('.hr-cell.wf-review')).toHaveCount(1);
   await expect(sp.locator('.hr-pending')).toContainText('Chờ duyệt');
   // căn của người khác: chỉ đổi trạng thái bán
-  await sp.locator('.hr-cell', { hasText: '2N2VS' }).first().click();
+  await sp.locator('.hr-matrix tbody tr', { has: sp.locator('th', { hasText: /^5$/ }) }).locator('.hr-cell').first().click();
   await expect(sp.getByRole('dialog').getByLabel('Loại căn')).toBeDisabled();
   await sp.getByRole('dialog').getByRole('button', { name: 'Đóng' }).click();
   await sp.screenshot({ path: 'test-results/highrise-sales-list.png', fullPage: true });
@@ -353,17 +355,17 @@ test('Kinh doanh đăng căn trong quản trị → quản trị duyệt → tra
   const ap = await actx.newPage();
   await ap.goto(`/admin/highrise/${b.id}`);
   await expect(ap.getByText('1 căn chờ duyệt')).toBeVisible();
-  const row = ap.locator('.hr-pending tr', { hasText: `${code}-08-02` });
+  const row = ap.locator('.hr-pending tr', { hasText: `${code} 802` });
   await expect(row).toContainText('4,15 tỷ');
   await ap.screenshot({ path: 'test-results/highrise-admin-review.png', fullPage: true });
   await row.getByRole('button', { name: 'Duyệt' }).click();
-  await expect(ap.getByText(`Đã duyệt căn ${code}-08-02`)).toBeVisible();
+  await expect(ap.getByText(`Đã duyệt căn ${code} 802`)).toBeVisible();
   await expect(ap.locator('.hr-pending')).toHaveCount(0);
 
   // Trang Cao tầng: căn hiện, bấm vào thấy nhân viên tư vấn
   const page = await browser.newPage({ baseURL: test.info().project.use.baseURL });
   await page.goto(`/cao-tang?toa=${b.id}&tang=8`);
-  await page.locator('.hr-unit', { hasText: `${code}-08-02` }).click();
+  await page.locator('.hr-unit', { hasText: `${code} 802` }).click();
   const agent = page.locator('.hr-unit-panel .pcard-agent');
   await expect(agent).toContainText('Nhân viên tư vấn');
   await expect(agent).toContainText('0912 345 678');

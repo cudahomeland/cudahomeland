@@ -42,8 +42,8 @@ test('tạo tòa → nhập căn → đăng: trang công khai thấy tòa, giá 
   const u1 = d.units.find((u: { axis: string; floor: number }) => u.axis === '01' && u.floor === 10);
   const u2 = d.units.find((u: { axis: string }) => u.axis === '05A');
   const u3 = d.units.find((u: { floor: number }) => u.floor === 11);
-  expect(u1).toMatchObject({ code: `${code}-10-01`, unitType: '3N2VS', areaNet: 73.9, areaGross: 80.81, direction: 'Tây Bắc', price: 3470000000, saleStatus: 'available' });
-  expect(u2).toMatchObject({ code: `${code}-10-05A`, price: null, pricePublic: false, saleStatus: 'reserved' });
+  expect(u1).toMatchObject({ code: `${code} 1001`, unitType: '3N2VS', areaNet: 73.9, areaGross: 80.81, direction: 'Tây Bắc', price: 3470000000, saleStatus: 'available' });
+  expect(u2).toMatchObject({ code: `${code} 1005A`, price: null, pricePublic: false, saleStatus: 'reserved' });
   expect(u3).toMatchObject({ code: `${code}-RIENG`, saleStatus: 'sold' });
   expect(u1.note).toBeUndefined();
 
@@ -148,14 +148,18 @@ test('Kinh doanh tự đăng căn: Nháp → Gửi duyệt → quản trị Duy�
 
   // Kinh doanh đăng căn: lưu Nháp
   const draft = await ok(sales.post(`${P}/admin/highrise/${id}/units`, { data: { floor: 10, axis: '2', unitType: '3N2VS', areaNet: '73,9', price: '3,47 tỷ', pricePublic: true, direction: 'Đông Nam' } }), 201);
-  expect(draft).toMatchObject({ floor: 10, axis: '02', code: `${code}-10-02`, status: 'draft', createdBy: f.users.sales.id, price: 3470000000 });
+  expect(draft).toMatchObject({ floor: 10, axis: '02', code: `${code} 1002`, status: 'draft', createdBy: f.users.sales.id, price: 3470000000 });
+  // Kinh doanh: mã căn tự sinh (bỏ qua mã gửi lên); trục đã có căn → thông tin căn lấy theo căn cùng trục, chỉ giữ giá
+  const tplU = await ok(sales2.post(`${P}/admin/highrise/${id}/units`, { data: { floor: 6, axis: '1', code: 'TU-DAT', unitType: '4 ngủ', direction: 'Bắc', price: '2,1 tỷ' } }), 201);
+  expect(tplU).toMatchObject({ code: `${code} 601`, unitType: '2N2VS', direction: null, price: 2100000000, status: 'draft' });
+  await ok(sales2.delete(`${P}/admin/highrise-units/${tplU.id}`));
   // trùng tầng + trục → 409
   await ok(sales2.post(`${P}/admin/highrise/${id}/units`, { data: { floor: 10, axis: '02' } }), 409);
   // tầng ngoài tòa → 400
   await ok(sales.post(`${P}/admin/highrise/${id}/units`, { data: { floor: 99, axis: '01' } }), 400);
   // chưa duyệt: công khai không thấy, số căn không tính
   let d = await ok(pub.get(`${P}/highrise/buildings/${id}`));
-  expect(d.units.map((u: { code: string }) => u.code)).toEqual([`${code}-05-01`]);
+  expect(d.units.map((u: { code: string }) => u.code)).toEqual([`${code} 501`]);
   expect(d.unitCount).toBe(1);
 
   // người khác: chỉ đổi trạng thái bán, không sửa giá, không gửi duyệt, không xoá
@@ -183,7 +187,7 @@ test('Kinh doanh tự đăng căn: Nháp → Gửi duyệt → quản trị Duy�
   expect(pu.agent).toMatchObject({ phone: '0988221987' });
   expect(pu.agent.name).toBeTruthy();
   expect(pu.status).toBeUndefined();
-  expect(d.units.find((u: { code: string }) => u.code === `${code}-05-01`).agent).toBeNull();
+  expect(d.units.find((u: { code: string }) => u.code === `${code} 501`).agent).toBeNull();
 
   // người khác vẫn đổi được trạng thái bán; chủ đổi trạng thái bán → vẫn đã duyệt
   expect(await ok(sales2.patch(`${P}/admin/highrise-units/${draft.id}`, { data: { saleStatus: 'reserved' } }))).toMatchObject({ saleStatus: 'reserved', status: 'published' });

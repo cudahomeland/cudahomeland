@@ -135,6 +135,18 @@ export function fmtUnitPrice(n: number | null | undefined): string {
 export const fmtM2 = (n: number | null | undefined) => (n ? `${n.toLocaleString('vi-VN', { maximumFractionDigits: 2 })} m²` : '—');
 
 /** Danh sách trục của tòa (sắp theo số rồi chữ). */
+/** Chuẩn hoá trục như máy chủ: "7" → "07", "5a" → "05A". */
+export function normAxis(raw: string): string {
+  const t = raw.trim().toUpperCase().replace(/\s+/g, '');
+  return /^\d(?!\d)/.test(t) ? `0${t}` : t;
+}
+
+/** Mã căn tự sinh: mã tòa + tầng + trục, VD "B1.2 CHC01" tầng 9 trục 07 → "B1.2 CHC01 907". */
+export const unitCode = (buildingCode: string, floor: number, axis: string) => `${buildingCode} ${floor}${normAxis(axis)}`;
+
+/** Loại căn chọn sẵn khi đăng căn */
+export const UNIT_TYPES = ['1 ngủ', '2 ngủ', '3 ngủ', '4 ngủ'];
+
 export function axesOf(units: Pick<HighriseUnit, 'axis'>[]): string[] {
   return [...new Set(units.map((u) => u.axis))].sort((a, b) => a.localeCompare(b, 'vi', { numeric: true }));
 }
