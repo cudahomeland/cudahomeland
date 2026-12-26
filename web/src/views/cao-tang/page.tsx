@@ -30,6 +30,19 @@ function chipName(b: HighriseBuilding, block: string | null) {
 /** floor = ALL: xem danh sách căn cả tòa (mặc định khi bấm vào tòa); chọn tầng sau mới lọc. */
 const ALL = 0;
 
+/**
+ * Ảnh mặt bằng / layout trong bảng: bản nhỏ (480 px) cho màn thường, bản gốc cho màn nét (điện thoại 2–3×)
+ * – trình duyệt tự chọn theo độ phân giải màn hình.
+ */
+function sharp(i: HighriseImage) {
+  const w = i.width ?? 0;
+  return {
+    src: i.thumbUrl,
+    srcSet: w > 480 ? `${i.thumbUrl} 480w, ${i.url} ${w}w` : undefined,
+    sizes: '(max-width: 900px) 100vw, 360px',
+  };
+}
+
 /** Xem cả tòa: tầng cao nhất có ảnh mặt bằng (ưu tiên ảnh đã đặt lên khối 3D) → hiện mặt bằng + cắt khối 3D ở đó như khi chọn tầng. */
 function overviewFloor(d: HighriseBuildingDetail): number | null {
   for (const placed of [true, false]) {
@@ -469,7 +482,7 @@ function FloorPanel({ d, floor, setFloor, unitId, setUnit, typeFilter, setTypeFi
 
       {plan && (
         <button type="button" className="hr-plan" onClick={() => onZoom(plan)} title="Bấm để xem lớn">
-          <img src={plan.thumbUrl} alt={plan.title ?? `Mặt bằng tầng ${floor}`} loading="lazy" />
+          <img {...sharp(plan)} alt={plan.title ?? `Mặt bằng tầng ${floor}`} loading="lazy" />
           <span>🔍 {plan.title || 'Mặt bằng tầng'}</span>
         </button>
       )}
@@ -547,13 +560,13 @@ function UnitPanel({ d, u, onClose, onZoom }: { d: HighriseBuildingDetail; u: Hi
         </dl>
         {layouts.map((i) => (
           <button key={i.id} type="button" className="hr-plan" onClick={() => onZoom(i)}>
-            <img src={i.thumbUrl} alt={i.title ?? `Layout căn ${u.code}`} loading="lazy" />
+            <img {...sharp(i)} alt={i.title ?? `Layout căn ${u.code}`} loading="lazy" />
             <span>🔍 {i.title || 'Layout căn hộ'}</span>
           </button>
         ))}
         {!layouts.length && plan && (
           <button type="button" className="hr-plan" onClick={() => onZoom(plan)}>
-            <img src={plan.thumbUrl} alt={plan.title ?? 'Mặt bằng tầng'} loading="lazy" />
+            <img {...sharp(plan)} alt={plan.title ?? 'Mặt bằng tầng'} loading="lazy" />
             <span>🔍 Mặt bằng tầng {u.floor} – căn trục {u.axis}</span>
           </button>
         )}

@@ -201,7 +201,7 @@ test('máy tính: nút Thu gọn ẩn/hiện bảng bên trái', async ({ page }
 });
 
 test('điện thoại: bảng dưới kéo lên/xuống, chọn căn mở bảng chi tiết', async ({ browser }) => {
-  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, baseURL: test.info().project.use.baseURL });
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true, baseURL: test.info().project.use.baseURL });
   const page = await ctx.newPage();
   const { ids } = await demo(page);
   await page.goto(`/cao-tang?toa=${ids[0]}`);
@@ -210,6 +210,9 @@ test('điện thoại: bảng dưới kéo lên/xuống, chọn căn mở bảng
   expect(w).toBeLessThanOrEqual(390);
   await page.waitForTimeout(1500);
   await page.screenshot({ path: 'test-results/highrise-mobile.png' });
+  // màn nét (3×): ảnh mặt bằng tải bản gốc, không dùng bản nhỏ 480 px (bị mờ)
+  const planImg = page.locator('.hr-floor .hr-plan img');
+  await expect.poll(() => planImg.evaluate((im: HTMLImageElement) => (im.complete ? im.currentSrc : ''))).toMatch(/\/highrise-images\/[0-9a-f-]+$/);
   // dòng ghi nguồn bản đồ thu về nút ⓘ, không chiếm chỗ trên bản đồ
   await expect(page.locator('.maplibregl-ctrl-attrib-button')).toBeVisible();
   await expect(page.locator('.maplibregl-ctrl-attrib-inner')).toBeHidden();
