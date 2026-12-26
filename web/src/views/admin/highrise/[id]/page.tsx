@@ -6,7 +6,7 @@ import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 're
 import maplibregl, { type GeoJSONSource, type Map as MlMap } from 'maplibre-gl';
 import type { GeoJsonGeometry, HighriseBuilding, HighriseBuildingDetail, HighriseImage, HighriseUnit, ImagePlacement, SaleStatus } from '@/shared/types';
 import { Local, placementCorners } from '@/lib/highrise3d';
-import { SALE_STATUSES, SALE_STATUS_LABEL, UNIT_WORKFLOW_LABEL, type UnitWorkflow } from '@/shared/types';
+import { layoutsFor, SALE_STATUSES, SALE_STATUS_LABEL, UNIT_WORKFLOW_LABEL, type UnitWorkflow } from '@/shared/types';
 import { api, upload } from '@/lib/api';
 import { baseStyle } from '@/lib/imagery';
 import { geometryBBox } from '@/lib/property';
@@ -630,6 +630,7 @@ function UnitDialog({ u, init, b, canEdit, canAdd, meId, onClose, onSaved }: {
           <label className="inline"><input type="checkbox" checked={v.pricePublic} onChange={(e) => setV((x) => ({ ...x, pricePublic: e.target.checked }))} /> Hiện giá cho khách (không chọn → “Liên hệ”)</label>
           <label>Ghi chú nội bộ<textarea rows={2} maxLength={500} value={v.note} onChange={set('note')} /></label>
         </fieldset>
+        {!creating && canEdit && <UnitDesign u={u!} b={b} busy={busy} act={act} />}
         {!full && <p className="muted small">Căn do người khác đăng: bạn chỉ được đổi trạng thái bán.</p>}
         {own && !canEdit && wf === 'published' && <p className="muted small">Đổi thông tin căn (ngoài trạng thái bán) thì căn phải chờ quản trị duyệt lại.</p>}
         {error && <p className="alert error">{error}</p>}
@@ -650,6 +651,44 @@ function UnitDialog({ u, init, b, canEdit, canAdd, meId, onClose, onSaved }: {
     </Dialog>
   );
 }
+
+/** Ảnh thiết kế chi tiết căn hộ (ảnh layout theo trục) – hiện ở khung chi tiết căn trên trang Cao tầng. */
+function UnitDesign({ u, b, busy, act }: { u: HighriseUnit; b: HighriseBuildingDetail; busy: boolean; act: (fn: () => Promise<string>) => void }) {
+  const [file, setFile] = useState<File | null>(null);
+  const [allFloors, setAllFloors] = useState(true);
+  const cur = layoutsFor(b.images, u);
+  const send = () => act(async () => {
+    if (!file) throw new Error('Chưa chọn ảnh.');
+    const fd = new FormData();
+    fd.append('kind', 'layout');
+    fd.append('title', `Thiết kế căn trục ${u.axis}`);
+    fd.append('axes', u.axis);
+    fd.append('file', file);
+    if (!allFloors) { fd.append('floorFrom', String(u.floor)); fd.append('floorTo', String(u.floor)); }
+    await upload(`/admin/highrise/${b.id}/images`, fd);
+    return allFloors ? `Đã tải ảnh thiết kế cho mọi căn trục ${u.axis}.` : `Đã tải ảnh thiết kế căn ${u.code}.`;
+  });
+  const remove = (i: HighriseImage) => {
+    if (!confirm(`Xoá ảnh “${i.title ?? 'thiết kế căn'}”? Ảnh áp dụng cho ${i.floorFrom == null ? `mọi tầng trục ${i.axes.join(', ')}` : 'các căn trong khoảng tầng của ảnh'}.`)) return;
+    act(async () => { await api(`/admin/highrise-images/${i.id}`, { method: 'DELETE' }); return 'Đã xoá ảnh thiết kế căn.'; });
+  };
+  return (
+    <fieldset className="hr-design">
+      <legend>Ảnh thiết kế chi tiết căn hộ</legend>
+      {cur.map((i) => (
+        <div key={i.id} className="hr-design-item">
+          <a href={i.url} target="_blank" rel="noreferrer"><img src={i.thumbUrl} alt={i.title ?? ''} /></a>
+          <span className="small">{i.title || 'Thiết kế căn'}<br /><span className="muted">{i.floorFrom == null ? `Mọi tầng · trục ${i.axes.join(', ')}` : floorRange(i)}</span></span>
+          <button type="button" className="btn small danger" disabled={busy} onClick={() => remove(i)}>Xoá</button>
+        </div>
+      ))}
+      <label>{cur.length ? 'Thêm ảnh khác' : 'Chọn ảnh (JPG, PNG, WebP)'}<input type="file" accept="image/jpeg,image/png,image/webp" onChange={(e) => setFile(e.target.files?.[0] ?? null)} /></label>
+      <label className="row small" style={{ gap: 6 }}><input type="checkbox" checked={allFloors} onChange={(e) => setAllFloors(e.target.checked)} /> Dùng cho mọi tầng trục {u.axis} (căn cùng thiết kế)</label>
+      <button type="button" className="btn small primary" disabled={!file || busy} onClick={send}>{busy ? 'Đang tải…' : 'Tải ảnh thiết kế'}</button>
+    </fieldset>
+  );
+}
+const floorRange = (i: HighriseImage) => i.floorTo != null && i.floorTo !== i.floorFrom ? `Tầng ${i.floorFrom}–${i.floorTo}` : `Tầng ${i.floorFrom}`;
 
 // ---------------------------------------------------------------- Ảnh mặt bằng tầng / layout căn
 

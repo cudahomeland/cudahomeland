@@ -558,13 +558,7 @@ function UnitPanel({ d, u, onClose, onZoom }: { d: HighriseBuildingDetail; u: Hi
           {u.view && <div className="wide"><dt>View</dt><dd>{u.view}</dd></div>}
           {perM2 && <div><dt>Đơn giá</dt><dd>{(perM2 / 1e6).toLocaleString('vi-VN', { maximumFractionDigits: 1 })} tr/m²</dd></div>}
         </dl>
-        {layouts.map((i) => (
-          <button key={i.id} type="button" className="hr-plan" onClick={() => onZoom(i)}>
-            <img {...sharp(i)} alt={i.title ?? `Layout căn ${u.code}`} loading="lazy" />
-            <span>🔍 {i.title || 'Layout căn hộ'}</span>
-          </button>
-        ))}
-        {!layouts.length && plan && (
+        {plan && (
           <button type="button" className="hr-plan" onClick={() => onZoom(plan)}>
             <img {...sharp(plan)} alt={plan.title ?? 'Mặt bằng tầng'} loading="lazy" />
             <span>🔍 Mặt bằng tầng {u.floor} – căn trục {u.axis}</span>
@@ -573,6 +567,17 @@ function UnitPanel({ d, u, onClose, onZoom }: { d: HighriseBuildingDetail; u: Hi
         {u.agent && <AgentBox agent={u.agent} onNote={setAgentNote} />}
         {agentNote && <p className="muted small" role="status">{agentNote}</p>}
         <button type="button" className="btn small ghost hr-share" onClick={share}>{copied ? '✓ Đã sao chép link' : '🔗 Chia sẻ căn này'}</button>
+        {layouts.length > 0 && (
+          <div className="hr-design-view">
+            <h3>Thiết kế chi tiết căn hộ</h3>
+            {layouts.map((i) => (
+              <button key={i.id} type="button" className="hr-plan big" onClick={() => onZoom(i)}>
+                <img {...sharp(i)} alt={i.title ?? `Thiết kế căn ${u.code}`} loading="lazy" />
+                <span>🔍 Phóng to</span>
+              </button>
+            ))}
+          </div>
+        )}
         <ConsultCard key={u.id} projects={[{ id: d.projectId, name: d.projectName }]} articleTitle={u.code}
           title="Nhận tư vấn căn này" lead={`Để lại SĐT nhận báo giá căn ${u.code}`}
           message={`Quan tâm căn ${u.code} (${d.name}, tầng ${u.floor}, ${u.unitType ?? ''} ${u.areaNet ? `${u.areaNet} m²` : ''}) – từ trang Cao tầng`} />

@@ -1261,6 +1261,7 @@ a.ct-item:hover { border-color: var(--accent); transform: translateY(-1px); tran
 .hr-unit-panel header .muted { color: #d1fae5; margin: 4px 0 0; }
 .hr-x { border: 0; background: rgba(255,255,255,.15); color: inherit; width: 32px; height: 32px; border-radius: 8px; cursor: pointer; font-size: 16px; flex-shrink: 0; }
 .hr-unit-body { overflow-y: auto; padding: 14px 16px 18px; display: flex; flex-direction: column; gap: 12px; }
+.hr-unit-body > * { flex-shrink: 0; } /* nội dung dài → cuộn, không ép ảnh co lại */
 .hr-price-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .hr-price { font-size: 26px; font-weight: 800; color: var(--accent2-dark); }
 .hr-status { color: #fff; font-size: 12px; font-weight: 700; padding: 4px 10px; border-radius: 999px; }
@@ -1368,3 +1369,11 @@ a.ct-item:hover { border-color: var(--accent); transform: translateY(-1px); tran
 .hr-axis-fields { border: 0; padding: 0; margin: 0; min-width: 0; }
 .hr-axis-fields:disabled input, .hr-axis-fields:disabled select { background: #f1f5f9; color: #475569; cursor: not-allowed; }
 .hr-axis-fields:disabled input::placeholder { color: transparent; }
+
+.hr-design { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; margin: 4px 0 8px; display: grid; gap: 8px; }
+.hr-design legend { font-weight: 600; padding: 0 4px; }
+.hr-design-item { display: flex; align-items: center; gap: 10px; }
+.hr-design-item img { width: 96px; height: 68px; object-fit: contain; border: 1px solid var(--border); border-radius: 6px; background: #fff; }
+.hr-design-item > span { flex: 1; }
+.hr-design-view h3 { font-size: 15px; margin: 4px 0 8px; }
+.hr-plan.big img { max-height: none; }

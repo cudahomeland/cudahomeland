@@ -101,7 +101,12 @@ test('máy tính: chọn tòa trên danh sách → tầng → căn; bảng hàng
   await expect(panel.getByRole('heading', { name: / 2405/ })).toBeVisible();
   await expect(panel.locator('.hr-price')).toContainText('tỷ');
   await expect(panel.getByText('DT thông thủy')).toBeVisible();
-  await expect(panel.locator('.hr-plan img')).toBeVisible();
+  await expect(panel.locator('.hr-plan img').first()).toBeVisible();
+  // ảnh thiết kế căn (layout trục 05) hiện dưới nút Chia sẻ, đủ cao (không bị ép còn 2 px)
+  const design = panel.locator('.hr-design-view');
+  await expect(design.getByRole('heading', { name: 'Thiết kế chi tiết căn hộ' })).toBeVisible();
+  await expect.poll(async () => (await design.locator('img').first().boundingBox())?.height ?? 0).toBeGreaterThan(150);
+  await expect.poll(async () => (await panel.locator('.hr-plan img').first().boundingBox())?.height ?? 0).toBeGreaterThan(100);
   await expect(panel.getByRole('heading', { name: 'Nhận tư vấn căn này' })).toBeVisible();
   await page.waitForTimeout(1500);
   await page.screenshot({ path: 'test-results/highrise-desktop.png' });
@@ -281,6 +286,16 @@ test('quản trị: tạo tòa, nhập file CSV, sửa giá một căn, đăng',
   await page.getByRole('button', { name: 'Lưu', exact: true }).click();
   await expect(page.locator('.hr-matrix .hr-cell:not(.add)').first()).toContainText('2,6 tỷ');
   await page.screenshot({ path: 'test-results/highrise-admin.png', fullPage: true });
+
+  // Ảnh thiết kế chi tiết căn: tải ngay trong hộp sửa căn, dùng cho mọi tầng cùng trục
+  await page.locator('.hr-matrix .hr-cell:not(.add)').first().click();
+  const ud = page.getByRole('dialog');
+  await ud.locator('.hr-design input[type=file]').setInputFiles({ name: 'tk.png', mimeType: 'image/png', buffer: await planPng(await page.context().newPage(), 'THIET KE CAN') });
+  await ud.getByRole('button', { name: 'Tải ảnh thiết kế' }).click();
+  await expect(page.getByText(/Đã tải ảnh thiết kế cho mọi căn trục/)).toBeVisible();
+  await page.locator('.hr-matrix .hr-cell:not(.add)').first().click();
+  await expect(page.getByRole('dialog').locator('.hr-design-item')).toHaveCount(1);
+  await page.getByRole('dialog').getByRole('button', { name: 'Đóng' }).click();
 
   // Ảnh mặt bằng làm nền để vẽ ranh: chọn ảnh, chỉnh góc xoay, lưu vị trí
   const plan = await planPng(await page.context().newPage(), 'MAT BANG');
