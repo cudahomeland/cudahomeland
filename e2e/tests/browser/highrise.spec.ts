@@ -101,12 +101,12 @@ test('máy tính: chọn tòa trên danh sách → tầng → căn; bảng hàng
   await expect(panel.getByRole('heading', { name: / 2405/ })).toBeVisible();
   await expect(panel.locator('.hr-price')).toContainText('tỷ');
   await expect(panel.getByText('DT thông thủy')).toBeVisible();
-  await expect(panel.locator('.hr-plan img').first()).toBeVisible();
+  await expect(panel.getByRole('note')).toContainText('cần được xác nhận lại trước khi giao dịch');
   // ảnh thiết kế căn (layout trục 05) hiện dưới nút Chia sẻ, đủ cao (không bị ép còn 2 px)
   const design = panel.locator('.hr-design-view');
   await expect(design.getByRole('heading', { name: 'Thiết kế chi tiết căn hộ' })).toBeVisible();
   await expect.poll(async () => (await design.locator('img').first().boundingBox())?.height ?? 0).toBeGreaterThan(150);
-  await expect.poll(async () => (await panel.locator('.hr-plan img').first().boundingBox())?.height ?? 0).toBeGreaterThan(100);
+  await expect(panel.locator('.hr-plan')).toHaveCount(1); // chỉ ảnh thiết kế căn, bỏ ảnh mặt bằng tầng
   await expect(panel.getByRole('heading', { name: 'Nhận tư vấn căn này' })).toBeVisible();
   await page.waitForTimeout(1500);
   await page.screenshot({ path: 'test-results/highrise-desktop.png' });

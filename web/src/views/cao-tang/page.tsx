@@ -525,7 +525,6 @@ function FloorPanel({ d, floor, setFloor, unitId, setUnit, typeFilter, setTypeFi
 
 function UnitPanel({ d, u, onClose, onZoom }: { d: HighriseBuildingDetail; u: HighriseUnit; onClose: () => void; onZoom: (i: HighriseImage) => void }) {
   const layouts = layoutsFor(d.images, u);
-  const plan = floorPlansFor(d.images, u.floor)[0];
   const perM2 = u.price && u.areaNet ? u.price / u.areaNet : null;
   const [copied, setCopied] = useState(false);
   const [agentNote, setAgentNote] = useState<string | null>(null);
@@ -558,15 +557,12 @@ function UnitPanel({ d, u, onClose, onZoom }: { d: HighriseBuildingDetail; u: Hi
           {u.view && <div className="wide"><dt>View</dt><dd>{u.view}</dd></div>}
           {perM2 && <div><dt>Đơn giá</dt><dd>{(perM2 / 1e6).toLocaleString('vi-VN', { maximumFractionDigits: 1 })} tr/m²</dd></div>}
         </dl>
-        {plan && (
-          <button type="button" className="hr-plan" onClick={() => onZoom(plan)}>
-            <img {...sharp(plan)} alt={plan.title ?? 'Mặt bằng tầng'} loading="lazy" />
-            <span>🔍 Mặt bằng tầng {u.floor} – căn trục {u.axis}</span>
-          </button>
-        )}
         {u.agent && <AgentBox agent={u.agent} onNote={setAgentNote} />}
         {agentNote && <p className="muted small" role="status">{agentNote}</p>}
-        <button type="button" className="btn small ghost hr-share" onClick={share}>{copied ? '✓ Đã sao chép link' : '🔗 Chia sẻ căn này'}</button>
+        <div className="hr-share-row">
+          <button type="button" className="btn small ghost hr-share" onClick={share}>{copied ? '✓ Đã sao chép link' : '🔗 Chia sẻ căn này'}</button>
+          <p className="hr-warn" role="note"><b>Lưu ý:</b> Thông tin căn hộ có thể chưa chính xác về vị trí thực tế cần được xác nhận lại trước khi giao dịch.</p>
+        </div>
         {layouts.length > 0 && (
           <div className="hr-design-view">
             <h3>Thiết kế chi tiết căn hộ</h3>

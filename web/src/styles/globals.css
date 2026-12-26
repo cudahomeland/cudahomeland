@@ -1377,3 +1377,7 @@ a.ct-item:hover { border-color: var(--accent); transform: translateY(-1px); tran
 .hr-design-item > span { flex: 1; }
 .hr-design-view h3 { font-size: 15px; margin: 4px 0 8px; }
 .hr-plan.big img { max-height: none; }
+
+.hr-share-row { display: flex; align-items: flex-start; gap: 10px; }
+.hr-share-row .hr-share { flex-shrink: 0; }
+.hr-warn { margin: 0; flex: 1; font-size: 12px; line-height: 1.4; color: #92400e; background: #fffbeb; border: 1px solid #fcd34d; border-radius: 8px; padding: 6px 9px; }
