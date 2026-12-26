@@ -77,6 +77,9 @@ test('máy tính: chọn tòa trên danh sách → tầng → căn; bảng hàng
   await expect(page.getByLabel('Chọn tầng')).toHaveValue('0');
   await expect(page.locator('.hr-unit')).toHaveCount(264);
   await expect(page.locator('.hr-floor-sum')).toContainText('cả tòa');
+  // cả tòa vẫn hiện mặt bằng (tầng cao nhất có ảnh) như khi chọn tầng
+  await expect(page.locator('.hr-floor .hr-plan img')).toBeVisible();
+  await expect(page.locator('.hr-floor .hr-plan')).toContainText('Mặt bằng tầng 4–25');
   await expect(page.locator('.hr-units-floor').first()).toHaveText(/Tầng 25/);
   await expect(page).not.toHaveURL(/tang=/);
   await page.waitForTimeout(1500);

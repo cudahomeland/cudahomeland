@@ -30,6 +30,16 @@ function chipName(b: HighriseBuilding, block: string | null) {
 /** floor = ALL: xem danh sách căn cả tòa (mặc định khi bấm vào tòa); chọn tầng sau mới lọc. */
 const ALL = 0;
 
+/** Xem cả tòa: tầng cao nhất có ảnh mặt bằng (ưu tiên ảnh đã đặt lên khối 3D) → hiện mặt bằng + cắt khối 3D ở đó như khi chọn tầng. */
+function overviewFloor(d: HighriseBuildingDetail): number | null {
+  for (const placed of [true, false]) {
+    for (let f = d.floors; f >= 1; f--) {
+      if (floorPlansFor(d.images, f).some((i) => !placed || (i.placement && i.width && i.height))) return f;
+    }
+  }
+  return null;
+}
+
 function setUrl(params: Record<string, string | null>) {
   const u = new URL(window.location.href);
   for (const [k, v] of Object.entries(params)) if (v) u.searchParams.set(k, v); else u.searchParams.delete(k);
@@ -116,12 +126,15 @@ export default function HighrisePage() {
 
   const buildings = data?.buildings ?? [];
   // Ảnh mặt bằng của tầng đang xem đã được đặt vị trí trong quản trị → phủ lên mặt sàn trong khối 3D
+  // Tầng cắt trên khối 3D: tầng đang chọn → tầng của căn đang xem → (cả tòa) tầng có mặt bằng cao nhất
+  const overview = useMemo(() => (detail && detail.id === selId ? overviewFloor(detail) : null), [detail, selId]);
+  const shownFloor = floor || unit?.floor || (floor === ALL ? overview : null) || null;
   const floorPlan = useMemo<FloorPlan | null>(() => {
-    const f = floor || unit?.floor;
+    const f = shownFloor;
     if (!detail || detail.id !== selId || !f) return null;
     const img = floorPlansFor(detail.images, f).find((i) => i.placement && i.width && i.height);
     return img ? { url: img.url, placement: img.placement!, aspect: img.height! / img.width! } : null;
-  }, [detail, selId, floor, unit?.floor]);
+  }, [detail, selId, shownFloor]);
   const sel = buildings.find((b) => b.id === selId) ?? null;
 
   return (
@@ -137,7 +150,7 @@ export default function HighrisePage() {
       </header>
 
       <div ref={mainRef} className={`hr-main${narrow ? ` has-sheet sheet-${sheet.snap}` : ''}${hidePanel ? ' panel-hidden' : ''}`}>
-        <HighriseMap buildings={buildings} sel={sel} floor={floor || unit?.floor || null} plan={floorPlan} basemap={basemap} onSelect={selectBuilding}
+        <HighriseMap buildings={buildings} sel={sel} floor={shownFloor} plan={floorPlan} basemap={basemap} onSelect={selectBuilding}
           onFloor={(f) => { setFloor(f); setUnitId(null); setPanelHidden(false); if (sheet.snap === 'peek') openSheet('half'); }}
           floorTip={(f) => { const n = detail?.units.filter((u) => u.floor === f && u.saleStatus === 'available').length ?? 0; return `${detail ? floorName(f, detail.podiumFloors) : `Tầng ${f}`}${n ? ` · còn ${n} căn` : ''} – bấm để xem`; }} />
 
@@ -427,7 +440,8 @@ function FloorPanel({ d, floor, setFloor, unitId, setUnit, typeFilter, setTypeFi
   const types = [...new Set(onFloor.map((u) => u.unitType).filter(Boolean) as string[])].sort((a, b) => (bedroomsOf(a) ?? 9) - (bedroomsOf(b) ?? 9) || a.localeCompare(b));
   const shown = onFloor.filter((u) => (!typeFilter || u.unitType === typeFilter) && (!onlyAvail || u.saleStatus === 'available'));
   const avail = onFloor.filter((u) => u.saleStatus === 'available').length;
-  const plan = all ? undefined : floorPlansFor(d.images, floor)[0];
+  const ov = all ? overviewFloor(d) : null;
+  const plan = floorPlansFor(d.images, all ? ov ?? 0 : floor)[0];
   const allAvail = d.units.filter((u) => u.saleStatus === 'available').length;
   // Cả tòa: ▼ xuống tầng trên cùng, ▲ lên tầng 1 (bắt đầu lọc theo tầng)
   const step = (k: number) => { const f = all ? (k > 0 ? 1 : d.floors) : floor + k; if (f >= 1 && f <= d.floors) setFloor(f); };
