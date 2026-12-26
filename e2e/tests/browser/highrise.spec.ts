@@ -108,6 +108,14 @@ test('máy tính: chọn tòa trên danh sách → tầng → căn; bảng hàng
   await expect.poll(async () => (await design.locator('img').first().boundingBox())?.height ?? 0).toBeGreaterThan(150);
   await expect(panel.locator('.hr-plan')).toHaveCount(1); // chỉ ảnh thiết kế căn, bỏ ảnh mặt bằng tầng
   await expect(panel.getByRole('heading', { name: 'Nhận tư vấn căn này' })).toBeVisible();
+  // tòa nằm giữa khoảng trống giữa bảng trái và khung căn bên phải
+  await expect(page.locator('.hr-map[data-idle]')).toBeAttached({ timeout: 30000 });
+  const mid = await page.evaluate(() => {
+    const r = (q: string) => document.querySelector(q)!.getBoundingClientRect();
+    return { x: Number(document.querySelector<HTMLElement>('.maplibregl-map')!.dataset.selX), from: r('.hr-panel').right, to: r('.hr-unit-panel').left };
+  });
+  const gap = mid.to - mid.from;
+  expect(Math.abs(mid.x - (mid.from + mid.to) / 2), JSON.stringify(mid)).toBeLessThan(gap * 0.2);
   await page.waitForTimeout(1500);
   await page.screenshot({ path: 'test-results/highrise-desktop.png' });
   // căn 04: giá ẩn → Liên hệ

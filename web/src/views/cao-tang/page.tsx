@@ -163,7 +163,7 @@ export default function HighrisePage() {
       </header>
 
       <div ref={mainRef} className={`hr-main${narrow ? ` has-sheet sheet-${sheet.snap}` : ''}${hidePanel ? ' panel-hidden' : ''}`}>
-        <HighriseMap buildings={buildings} sel={sel} floor={shownFloor} plan={floorPlan} basemap={basemap} onSelect={selectBuilding}
+        <HighriseMap buildings={buildings} sel={sel} frame={`${!!(unit && detail)}|${hidePanel}`} floor={shownFloor} plan={floorPlan} basemap={basemap} onSelect={selectBuilding}
           onFloor={(f) => { setFloor(f); setUnitId(null); setPanelHidden(false); if (sheet.snap === 'peek') openSheet('half'); }}
           floorTip={(f) => { const n = detail?.units.filter((u) => u.floor === f && u.saleStatus === 'available').length ?? 0; return `${detail ? floorName(f, detail.podiumFloors) : `Tầng ${f}`}${n ? ` · còn ${n} căn` : ''} – bấm để xem`; }} />
 
@@ -210,8 +210,8 @@ export default function HighrisePage() {
 
 // ---------------------------------------------------------------- Bản đồ 3D
 
-function HighriseMap({ buildings, sel, floor, plan, basemap, onSelect, onFloor, floorTip }: {
-  buildings: HighriseBuilding[]; sel: HighriseBuilding | null; floor: number | null; plan: FloorPlan | null; basemap: Basemap; onSelect: (id: string) => void;
+function HighriseMap({ buildings, sel, frame, floor, plan, basemap, onSelect, onFloor, floorTip }: {
+  buildings: HighriseBuilding[]; sel: HighriseBuilding | null; frame: string; floor: number | null; plan: FloorPlan | null; basemap: Basemap; onSelect: (id: string) => void;
   onFloor: (f: number) => void; floorTip: (f: number) => string;
 }) {
   const selRef = useRef<string | null>(null);
@@ -353,16 +353,36 @@ function HighriseMap({ buildings, sel, floor, plan, basemap, onSelect, onFloor, 
     }
   }, [map, buildings, sel, floor, plan]);
 
-  // Bay tới tòa khi chọn
+  // Bay tới tòa khi chọn; máy tính: đặt tòa vào giữa khoảng trống giữa bảng trái và khung căn bên phải
+  const lastSel = useRef<string | null>(null);
   useEffect(() => {
     if (!map || !sel?.footprint) return;
     const b = geometryBBox(sel.footprint)!;
     const wide = window.innerWidth > 900;
-    map.fitBounds([[b[0], b[1]], [b[2], b[3]]], {
-      padding: wide ? { top: 140, bottom: 140, left: document.querySelector('.hr-main.panel-hidden') ? 120 : 460, right: 120 } : { top: 70, bottom: 40, left: 40, right: 40 },
-      maxZoom: 18, pitch: 60, bearing: map.getBearing(), duration: 1200,
+    const first = lastSel.current !== sel.id;
+    if (!wide && !first) return; // điện thoại: khung căn che dưới, giữ nguyên bản đồ
+    let padding = { top: 70, bottom: 40, left: 40, right: 40 };
+    if (wide) {
+      const m = map.getContainer().getBoundingClientRect();
+      const left = document.querySelector('.hr-panel:not([hidden])')?.getBoundingClientRect();
+      const right = document.querySelector('.hr-unit-panel')?.getBoundingClientRect();
+      padding = {
+        top: 160, bottom: 140,
+        left: (left && left.width ? Math.max(0, left.right - m.left) : 0) + 110,
+        right: (right ? Math.max(0, m.right - right.left) : 60) + 110,
+      };
+      // khoảng giữa quá hẹp → bớt lề cho vừa
+      const spare = m.width - padding.left - padding.right;
+      if (spare < 160) { padding.left -= (160 - spare) / 2; padding.right -= (160 - spare) / 2; }
+    }
+    lastSel.current = sel.id;
+    map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding, maxZoom: 18, pitch: first ? 60 : map.getPitch(), bearing: map.getBearing(), duration: first ? 1200 : 700 });
+    // vị trí tòa trên màn hình sau khi bay xong (kiểm thử tự động đọc)
+    map.once('moveend', () => {
+      const p = map.project([(b[0] + b[2]) / 2, (b[1] + b[3]) / 2]);
+      map.getContainer().dataset.selX = String(Math.round(p.x + map.getContainer().getBoundingClientRect().left));
     });
-  }, [map, sel?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [map, sel?.id, frame]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // 360°: tự xoay quanh tòa đang xem (hoặc tâm bản đồ)
   useEffect(() => {
