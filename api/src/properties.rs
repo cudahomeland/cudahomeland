@@ -10,16 +10,44 @@ use crate::p;
 use crate::storage;
 use crate::util::{like_pattern, slugify};
 
-/// Đường dẫn thân thiện SEO: "<tên-không-dấu>-<8 ký tự đầu id>", ví dụ
-/// "chinh-chu-gui-ban-lo-goc-b2-1-khu-do-thi-thanh-ha-fef0319d". Phần tên chỉ để đọc;
-/// sản phẩm được tìm theo 8 ký tự cuối nên đổi tên không làm hỏng link cũ.
-pub fn property_slug(r: &Value) -> String {
-    let id = r.s("id");
-    let name = match r.os("title").filter(|t| !t.trim().is_empty()) {
+/// Tên dùng làm link: tiêu đề, không có thì "<loại> <mã>".
+fn slug_name(r: &Value) -> String {
+    match r.os("title").filter(|t| !t.trim().is_empty()) {
         Some(t) => t,
         None => format!("{} {}", crate::property_import::property_type_label(&r.s("property_type")), r.s("code")),
-    };
-    format!("{}-{}", slugify(&name), id.get(..8).unwrap_or(&id))
+    }
+}
+
+/// Đường dẫn /san-pham/<slug>: cột slug (đặt khi công bố, VD "lien-ke-a1-2-dien-tich-95m2-gia-8ti");
+/// sản phẩm chưa có slug dùng dạng cũ "<tên-không-dấu>-<8 ký tự đầu id>" (vẫn mở được, tự chuyển sang link mới).
+pub fn property_slug(r: &Value) -> String {
+    if let Some(s) = r.os("slug").filter(|s| !s.is_empty()) {
+        return s;
+    }
+    let id = r.s("id");
+    format!("{}-{}", slugify(&slug_name(r)), id.get(..8).unwrap_or(&id))
+}
+
+/// Đặt slug cho sản phẩm chưa có (khi công bố): tên không dấu, trùng thì thêm -2, -3…
+pub async fn ensure_slugs(c: &Ctx, ids: &[String]) -> ApiResult<()> {
+    for id in ids {
+        let Some(r) = first(&c.db, "SELECT id, title, property_type, code FROM properties WHERE id = ? AND slug IS NULL", &p![id]).await? else {
+            continue;
+        };
+        let base = slugify(&slug_name(&r));
+        for i in 1..1000 {
+            let s = if i == 1 { base.clone() } else { format!("{base}-{i}") };
+            // tránh trùng dạng link cũ "…-<8 ký tự hex>" và dạng id ngắn
+            if is_short_id(&s) || is_short_id(s.rsplit('-').next().unwrap_or("")) && s.contains('-') {
+                continue;
+            }
+            if first(&c.db, "SELECT 1 AS x FROM properties WHERE slug = ?", &p![&s]).await?.is_none() {
+                exec(&c.db, "UPDATE properties SET slug = ? WHERE id = ? AND slug IS NULL", &p![&s, id]).await?;
+                break;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// "fef0319d" (8 ký tự hex đầu của id) – dạng ngắn dùng trong link /san-pham/…
@@ -54,7 +82,7 @@ pub fn columns(public_only: bool) -> String {
          pc.parcel_code, pc.block,
          (SELECT m.id FROM property_media m WHERE m.property_id = pr.id AND m.kind = 'image' AND m.archived_at IS NULL{}
            ORDER BY m.is_cover DESC, m.sort_order, m.created_at LIMIT 1) AS cover_id,
-         (pr.footprint IS NOT NULL) AS has_footprint, pr.published_at, pr.updated_at, pr.created_by, pr.view_count",
+         (pr.footprint IS NOT NULL) AS has_footprint, pr.published_at, pr.updated_at, pr.created_by, pr.view_count, pr.slug",
         if public_only { PUBLIC_PRICE } else { "pr.price" },
         if public_only { " AND m.visibility = 'public'" } else { "" }
     )
@@ -299,7 +327,7 @@ pub async fn map_points(c: &mut Ctx) -> ApiResult<Response> {
         &c.db,
         &format!(
             "SELECT pr.id, pr.code, pr.title, pr.property_type, pr.transaction_type, pr.sale_status, pr.area_m2, {PUBLIC_PRICE} AS price,
-                    pr.lng, pr.lat, (pr.footprint IS NOT NULL OR pc.geometry IS NOT NULL) AS has_shape
+                    pr.lng, pr.lat, (pr.footprint IS NOT NULL OR pc.geometry IS NOT NULL) AS has_shape, pr.slug
                FROM {FROM} WHERE {} ORDER BY pr.code LIMIT ?",
             w.join(" AND ")
         ),
@@ -370,17 +398,35 @@ pub async fn record_view(c: &mut Ctx, id: &str) -> ApiResult<Response> {
 
 pub async fn detail(c: &mut Ctx, id: &str) -> ApiResult<Response> {
     let sel = format!("SELECT {}, COALESCE(pr.footprint, pc.geometry) AS shape FROM {FROM} WHERE", columns(true));
+    // id dạng "xxxxxxxx-…": mọi id có 8 ký tự đầu này nằm giữa "xxxxxxxx" và "xxxxxxxx." ('.' > '-') → dùng được chỉ mục khoá chính
+    let by_short = |short: String| {
+        let sel = sel.clone();
+        let db = &c.db;
+        async move { first(db, &format!("{sel} pr.id > ?1 AND pr.id < ?1 || '.' AND {PUBLIC_PROPERTY} ORDER BY pr.published_at LIMIT 1"), &p![&short]).await }
+    };
+    let key = id.to_lowercase();
     let found = if is_uuid(id) {
         first(&c.db, &format!("{sel} pr.id = ? AND {PUBLIC_PROPERTY}"), &p![id]).await?
-    } else if is_short_id(id) {
-        // id dạng "xxxxxxxx-…": mọi id có 8 ký tự đầu này nằm giữa "xxxxxxxx" và "xxxxxxxx." ('.' > '-') → dùng được chỉ mục khoá chính
-        first(&c.db, &format!("{sel} pr.id > ?1 AND pr.id < ?1 || '.' AND {PUBLIC_PROPERTY} ORDER BY pr.published_at LIMIT 1"), &p![id]).await?
+    } else if let Some(r) = first(&c.db, &format!("{sel} pr.slug = ? AND {PUBLIC_PROPERTY}"), &p![&key]).await? {
+        Some(r)
+    } else if is_short_id(&key) {
+        by_short(key.clone()).await?
+    } else if let Some(short) = key.rsplit('-').next().filter(|t| is_short_id(t) && key.contains('-')) {
+        // link cũ "<tên>-<8 ký tự đầu id>"
+        by_short(short.to_string()).await?
     } else {
         None
     };
-    let Some(r) = found else {
+    let Some(mut r) = found else {
         return not_found("Không tìm thấy sản phẩm");
     };
+    if r.os("slug").is_none() {
+        // công bố trước khi có cột slug → đặt ngay lần đầu có người xem
+        ensure_slugs(c, &[r.s("id")]).await?;
+        if let Some(s) = first(&c.db, "SELECT slug FROM properties WHERE id = ?", &p![r.s("id")]).await?.and_then(|x| x.os("slug")) {
+            r["slug"] = json!(s);
+        }
+    }
     let full_id = r.s("id");
     let id = full_id.as_str();
     let media = query(
@@ -1183,6 +1229,9 @@ pub async fn transition(c: &mut Ctx, id: &str, action: &str) -> ApiResult<Respon
         json!({ "propertyId": id, "code": row.s("code"), "from": row.s("status") }),
     ));
     batch(&c.db, stmts).await?;
+    if action == "publish" {
+        ensure_slugs(c, &[row.s("id")]).await?;
+    }
     json_ok(&to_admin(&load_row(c, id).await?))
 }
 
@@ -1330,6 +1379,10 @@ pub async fn bulk(c: &mut Ctx, project_id: &str) -> ApiResult<Response> {
             json!({ "op": action, "saleStatus": sale_status, "count": codes.len(), "codes": codes.iter().take(50).collect::<Vec<_>>() }),
         ));
         batch(&c.db, stmts).await?;
+        if action == "publish" {
+            let done: Vec<String> = rows.iter().map(|r| r.s("id")).filter(|i| !skipped.iter().any(|s| s["id"] == json!(i))).collect();
+            ensure_slugs(c, &done).await?;
+        }
     }
     json_ok(&json!({ "done": codes.len(), "skipped": skipped }))
 }

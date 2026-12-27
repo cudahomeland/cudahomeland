@@ -61,7 +61,7 @@ async function demo(page: Page) {
 }
 
 test('máy tính: chọn tòa trên danh sách → tầng → căn; bảng hàng; link chia sẻ mở đúng căn', async ({ page }) => {
-  const { codes } = await demo(page);
+  const { codes, ids } = await demo(page);
   await page.setViewportSize({ width: 1440, height: 900 });
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
@@ -122,7 +122,22 @@ test('máy tính: chọn tòa trên danh sách → tầng → căn; bảng hàng
   await page.locator('.hr-unit', { hasText: ' 2404' }).click();
   await expect(panel.locator('.hr-price')).toHaveText(/Liên hệ|Đã bán/);
   const shareUrl = page.url();
-  expect(shareUrl).toMatch(/toa=.*tang=24.*can=/);
+  // link gọn: /cao-tang/<dự-án>/<tòa>/<tầng+trục>
+  const bslug = codes[1].toLowerCase().replace(/[^a-z0-9]+/g, '-');
+  expect(new URL(shareUrl).pathname).toBe(`/cao-tang/du-an-e2e-cong-khai/${bslug}/2404`);
+  expect(new URL(shareUrl).search).toBe('');
+  // link cũ ?toa=<id>&can=<mã căn> / ?toa=<id>&tang=… → 301 về link mới
+  const bid = ids[codes.indexOf(codes[1])];
+  for (const [old, want] of [[`/cao-tang?toa=${bid}&can=${encodeURIComponent(`${codes[1]} 2404`)}`, `/cao-tang/du-an-e2e-cong-khai/${bslug}/2404`],
+    [`/cao-tang?toa=${bid}&tang=7`, `/cao-tang/du-an-e2e-cong-khai/${bslug}?tang=7`], [`/cao-tang/DU-AN-E2E-CONG-KHAI/${bslug.toUpperCase()}`, `/cao-tang/du-an-e2e-cong-khai/${bslug}`]]) {
+    const x = await page.request.get(old, { maxRedirects: 0 });
+    expect(x.status(), old).toBe(301);
+    expect(x.headers().location, old).toBe(want);
+  }
+  const ok200 = await page.request.get(`/cao-tang/du-an-e2e-cong-khai/${bslug}/2404`, { maxRedirects: 0 });
+  expect(ok200.status()).toBe(200);
+  expect(await ok200.text()).toMatch(new RegExp(`rel="canonical" href="[^"]*/cao-tang/du-an-e2e-cong-khai/${bslug}/2404"`));
+  expect((await page.request.get('/cao-tang/du-an-e2e-cong-khai/khong-co-toa-nay', { maxRedirects: 0 })).status()).toBe(404);
 
   // bảng hàng cả tòa → chọn căn tầng 10 trục 03
   await page.getByRole('button', { name: /Bảng hàng/ }).click();

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import maplibregl, { type GeoJSONSource, type Map as MlMap } from 'maplibre-gl';
 import { HighriseLayer, siteFeatures, type FloorPlan } from '@/lib/highrise3d';
 import type { HighriseBuilding, HighriseBuildingDetail, HighriseImage, HighriseUnit } from '@/shared/types';
-import { bedroomsOf, floorPlansFor, layoutsFor, SALE_STATUS_LABEL } from '@/shared/types';
+import { bedroomsOf, buildingSlug, floorPlansFor, highriseHref, layoutsFor, projectSlug, SALE_STATUS_LABEL, unitSlug } from '@/shared/types';
 import { baseStyle, applyBasemap, type Basemap } from '@/lib/imagery';
 import { geometryBBox } from '@/lib/property';
 import { axesOf, floorName, fmtM2, fmtUnitPrice, UNIT_STATUS_COLOR } from '@/lib/highrise';
@@ -53,10 +53,20 @@ function overviewFloor(d: HighriseBuildingDetail): number | null {
   return null;
 }
 
-function setUrl(params: Record<string, string | null>) {
-  const u = new URL(window.location.href);
-  for (const [k, v] of Object.entries(params)) if (v) u.searchParams.set(k, v); else u.searchParams.delete(k);
-  window.history.replaceState(null, '', u.pathname + (u.search ? u.search : ''));
+function setUrl(path: string) {
+  if (path !== window.location.pathname + window.location.search) window.history.replaceState(null, '', path);
+}
+
+/** Link đang mở → tòa / tầng / căn cần chọn: /cao-tang/<dự-án>/<tòa>[/<căn>][?tang=…]; link cũ ?toa=<id>&tang=…&can=<mã căn> vẫn đọc được. */
+function readLink(buildings: HighriseBuilding[]) {
+  const q = new URLSearchParams(window.location.search);
+  const [proj, bslug, uslug] = window.location.pathname.replace(/^\/cao-tang\/?/, '').split('/').map((x) => decodeURIComponent(x).toLowerCase());
+  let toa = q.get('toa');
+  if (!toa && proj && bslug) {
+    toa = buildings.find((b) => buildingSlug(b) === bslug && projectSlug({ name: b.projectName, id: b.projectId }) === proj)?.id
+      ?? buildings.find((b) => buildingSlug(b) === bslug)?.id ?? null;
+  }
+  return { toa, tang: q.get('tang'), can: q.get('can'), unit: uslug || null };
 }
 
 /** Trang Cao tầng: khối chung cư 3D trên bản đồ → chọn tòa → chọn tầng → mặt bằng + danh sách căn → chi tiết căn. */
@@ -89,17 +99,17 @@ export default function HighrisePage() {
   const panelRef = useRef<HTMLElement>(null);
   const sheet = useBottomSheet(narrow, mainRef, panelRef);
   const openSheet = sheet.setSnap;
-  const initial = useRef<{ toa: string | null; tang: string | null; can: string | null } | null>(null);
+  const initial = useRef<{ toa: string | null; tang: string | null; can: string | null; unit: string | null } | null>(null);
 
   // Đọc tham số link (?toa=…&tang=…&can=…) và tải danh sách tòa
   useEffect(() => {
-    const q = new URLSearchParams(window.location.search);
-    initial.current = { toa: q.get('toa'), tang: q.get('tang'), can: q.get('can') };
     fetch(`${API}/highrise`).then((r) => (r.ok ? r.json() : Promise.reject(new Error(`Lỗi ${r.status}`))))
       .then((d: ListData) => {
+        initial.current = readLink(d.buildings);
         setData(d);
         const want = initial.current?.toa;
         if (want && d.buildings.some((b) => b.id === want)) setSelId(want);
+        else initial.current = null; // /cao-tang hoặc tòa không còn → danh sách tòa
       })
       .catch(() => setError('Không tải được dữ liệu cao tầng. Vui lòng tải lại trang.'));
   }, []);
@@ -116,7 +126,8 @@ export default function HighrisePage() {
         let f = ALL;
         let uid: string | null = null;
         if (init && init.toa === d.id) {
-          const u = init.can ? d.units.find((x) => x.code.toLowerCase() === init.can!.toLowerCase()) : undefined;
+          const u = init.unit ? d.units.find((x) => unitSlug(x) === init.unit)
+            : init.can ? d.units.find((x) => x.code.toLowerCase() === init.can!.toLowerCase()) : undefined;
           if (u) { f = u.floor; uid = u.id; } else if (init.tang && Number(init.tang) >= 1 && Number(init.tang) <= d.floors) f = Number(init.tang);
           initial.current = null;
         }
@@ -130,7 +141,9 @@ export default function HighrisePage() {
   const unit = detail?.units.find((u) => u.id === unitId) ?? null;
   useEffect(() => {
     if (!data) return;
-    setUrl({ toa: selId, tang: selId && floor ? String(floor) : null, can: unit?.code ?? null });
+    if (initial.current) return; // chưa đọc xong link đang mở (đợi tải tòa)
+    const b = data.buildings.find((x) => x.id === selId);
+    setUrl(b ? highriseHref(b, { floor, unit }) : '/cao-tang');
   }, [data, selId, floor, unit]);
 
   const selectBuilding = useCallback((id: string | null) => {

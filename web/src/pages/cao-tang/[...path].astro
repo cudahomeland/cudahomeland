@@ -1,0 +1,77 @@
+---
+import Base from '@/layouts/Base.astro';
+import SsrHeader from '@/partials/SsrHeader.astro';
+import Highrise from '@/islands/Highrise';
+import { apiGet, SITE_NAME } from '@/server/api';
+import { buildingSlug, highriseHref, projectSlug, unitSlug, type HighriseBuilding, type HighriseBuildingDetail } from '@/shared/types';
+
+// /cao-tang                                   danh sách tòa
+// /cao-tang/<dự-án>/<tòa>[?tang=…]             một tòa (VD /cao-tang/khu-do-thi-thanh-ha/b1-2-chc01)
+// /cao-tang/<dự-án>/<tòa>/<tầng+trục>          một căn (VD …/b1-2-chc01/1401)
+// Link cũ /cao-tang?toa=<id>&tang=…&can=<mã căn> hoặc sai chữ hoa → 301 về link mới.
+type ListData = { projects: { id: string; name: string }[]; buildings: HighriseBuilding[] };
+const data = await apiGet<ListData>('/highrise');
+const buildings = data?.buildings ?? [];
+const parts = (Astro.params.path ?? '').split('/').filter(Boolean).map((x) => x.toLowerCase());
+const q = Astro.url.searchParams;
+let sel: HighriseBuilding | null = null;
+let unit: HighriseBuildingDetail['units'][number] | null = null;
+if (parts.length) {
+  if (parts.length < 2 || parts.length > 3) return Astro.redirect('/cao-tang', 301);
+  sel = buildings.find((b) => buildingSlug(b) === parts[1] && projectSlug({ name: b.projectName, id: b.projectId }) === parts[0])
+    ?? buildings.find((b) => buildingSlug(b) === parts[1]) ?? null;
+  if (!sel) Astro.response.status = 404;
+} else if (q.get('toa')) {
+  sel = buildings.find((b) => b.id === q.get('toa')) ?? null;
+}
+if (sel && (parts[2] || q.get('can'))) {
+  const d = await apiGet<HighriseBuildingDetail>(`/highrise/buildings/${sel.id}`);
+  const can = q.get('can')?.toLowerCase();
+  unit = d?.units.find((u) => (parts[2] ? unitSlug(u) === parts[2] : u.code.toLowerCase() === can)) ?? null;
+}
+if (sel) {
+  const tang = Number(q.get('tang')) || null;
+  const want = highriseHref(sel, { floor: tang, unit });
+  if (want !== Astro.url.pathname + Astro.url.search) return Astro.redirect(want, 301);
+}
+const title = unit && sel ? `Căn ${unit.code} – ${sel.projectName}` : sel ? `${sel.name} – ${sel.projectName}: bảng hàng căn hộ 3D` : 'Căn hộ cao tầng – bảng hàng 3D';
+const description = unit && sel
+  ? `Căn hộ ${unit.code} tầng ${unit.floor}, trục ${unit.axis}${unit.unitType ? `, ${unit.unitType}` : ''}${unit.areaGross ? `, ${unit.areaGross} m²` : ''} – ${sel.name}, ${sel.projectName}. Xem vị trí căn trên tòa 3D, mặt bằng và giá.`
+  : sel ? `${sel.name} (${sel.projectName}): ${sel.floors} tầng, ${sel.unitCount} căn, còn ${sel.availableCount} căn. Xem tòa 3D, mặt bằng từng tầng, diện tích, hướng và giá từng căn.`
+  : 'Xem tòa chung cư 3D, mặt bằng từng tầng, diện tích thông thủy / tim tường, hướng và giá từng căn hộ. Chọn tòa → chọn tầng → chọn căn.';
+const fmt = (n: number) => (n >= 1e9 ? `${(n / 1e9).toLocaleString('vi-VN', { maximumFractionDigits: 2 })} tỷ` : `${Math.round(n / 1e6)} triệu`);
+const jsonLd = {
+  '@context': 'https://schema.org',
+  '@type': 'ItemList',
+  name: `Căn hộ cao tầng – ${SITE_NAME}`,
+  itemListElement: buildings.map((b, i) => ({
+    '@type': 'ListItem',
+    position: i + 1,
+    item: { '@type': 'ApartmentComplex', name: `${b.name} – ${b.projectName}`, numberOfAccommodationUnits: b.unitCount, url: new URL(highriseHref(b), Astro.site).href },
+  })),
+};
+Astro.response.headers.set('Cache-Control', 'public, max-age=60, s-maxage=300');
+---
+<Base title={title} description={description} jsonLd={sel ? undefined : jsonLd} noindex={(!!parts.length && !sel) || (!sel && !!Astro.url.search)}>
+  <div id="ssr" class="ssr">
+    <SsrHeader />
+    <h1>{unit ? `Căn ${unit.code}` : sel ? sel.name : 'Căn hộ cao tầng'}</h1>
+    <p>Bản đồ 3D các tòa chung cư: chọn tòa, chọn tầng để xem mặt bằng tầng, diện tích, hướng, giá và trạng thái từng căn hộ.</p>
+    <p class="ssr-loading">Đang tải bản đồ 3D…</p>
+    {(data?.projects ?? []).map((p) => (
+      <section>
+        <h2>{p.name}</h2>
+        <ul class="cards">
+          {buildings.filter((b) => b.projectId === p.id).map((b) => (
+            <li>
+              <h3><a href={highriseHref(b)}>{b.name}</a></h3>
+              <p>{b.floors} tầng · {b.unitCount} căn · còn {b.availableCount} căn{b.priceFrom ? ` · giá từ ${fmt(b.priceFrom)}` : ''}</p>
+              {b.description && <p>{b.description.slice(0, 220)}</p>}
+            </li>
+          ))}
+        </ul>
+      </section>
+    ))}
+  </div>
+  <Highrise client:only="react" url={Astro.url.pathname + Astro.url.search} />
+</Base>

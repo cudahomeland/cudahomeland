@@ -130,7 +130,10 @@ test.describe('Tệp cho máy đọc', () => {
     expect(r.headers()['content-type']).toContain('xml');
     const xml = await r.text();
     expect(xml).toContain(`/tin-tuc/${news.slug}`);
-    expect(xml).toMatch(new RegExp(`/san-pham/[a-z0-9-]+-${prop.id.slice(0, 8)}</loc>`));
+    // link sản phẩm không đuôi mã: /san-pham/<slug đặt khi công bố>
+    const slug = (await ok(request.get(`${API_URL}${P}/properties/${prop.id}`))).slug as string;
+    expect(slug).not.toContain(prop.id.slice(0, 8));
+    expect(xml).toContain(`/san-pham/${slug}</loc>`);
     expect(xml).not.toContain('/properties/');
     expect(xml).not.toContain(f.projects.internal);
     expect(xml).not.toContain(f.projects.draft);

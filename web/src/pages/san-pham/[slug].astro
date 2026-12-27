@@ -7,11 +7,10 @@ import {
   DIRECTION_LABEL, LEGAL_STATUS_LABEL, PROPERTY_TYPE_LABEL, SALE_STATUS_LABEL, TRANSACTION_TYPE_LABEL, projectHref, propertyHref, type PropertyDetail,
 } from '@/shared/types';
 
-// Link dạng /san-pham/<tên-không-dấu>-<8 ký tự đầu id>: sản phẩm tìm theo 8 ký tự cuối,
-// phần tên sai/cũ (đổi tiêu đề) → chuyển 301 về link đúng để Google chỉ giữ một địa chỉ.
+// Link dạng /san-pham/<tên-không-dấu> (đặt khi công bố). Link cũ /san-pham/<tên>-<8 ký tự đầu id>
+// hoặc sai chữ hoa → máy chủ vẫn tìm ra, chuyển 301 về link đúng để Google chỉ giữ một địa chỉ.
 const slug = (Astro.params.slug ?? '').toLowerCase();
-const short = /(?:^|-)([0-9a-f]{8})$/.exec(slug)?.[1];
-const p = short ? await apiGet<PropertyDetail>(`/properties/${short}`) : null;
+const p = /^[a-z0-9-]{1,200}$/.test(slug) ? await apiGet<PropertyDetail>(`/properties/${slug}`) : null;
 if (p && p.slug && Astro.params.slug !== p.slug) return Astro.redirect(propertyHref(p), 301);
 if (!p) Astro.response.status = 404;
 const id = p?.id ?? '';

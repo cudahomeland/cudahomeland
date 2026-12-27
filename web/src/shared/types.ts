@@ -466,7 +466,7 @@ export interface PropertySummary {
   coverUrl: string | null;
   /** Số lượt xem (mở thẻ thông tin / trang chi tiết) */
   viewCount: number;
-  /** "<tên-không-dấu>-<8 ký tự đầu id>" – link trang chi tiết /san-pham/<slug> */
+  /** "<tên-không-dấu>" (đặt khi công bố; sản phẩm cũ chưa có thì "<tên>-<8 ký tự đầu id>") – link /san-pham/<slug> */
   slug?: string;
 }
 
@@ -988,6 +988,21 @@ export interface HighriseImage {
 }
 
 export interface ImagePlacement { lng: number; lat: number; width: number; rotation: number }
+
+/** Phần tòa trong link: "B1.2 CHC01" → "b1-2-chc01" */
+export const buildingSlug = (b: { code: string }) => slugify(b.code);
+/** Phần căn trong link: tầng + trục, VD tầng 14 trục 01 → "1401" */
+export const unitSlug = (u: { floor: number; axis: string }) => `${u.floor}${u.axis}`.toLowerCase();
+
+/**
+ * Link trang Cao tầng: /cao-tang/<dự-án>/<tòa>[/<căn>], VD /cao-tang/khu-do-thi-thanh-ha/b1-2-chc01/1401.
+ * Đang lọc một tầng (chưa chọn căn) → thêm ?tang=<số tầng>.
+ */
+export function highriseHref(b: { code: string; projectId: string; projectName: string }, opt?: { floor?: number | null; unit?: { floor: number; axis: string } | null }): string {
+  const base = `/cao-tang/${projectSlug({ name: b.projectName, id: b.projectId })}/${buildingSlug(b)}`;
+  if (opt?.unit) return `${base}/${unitSlug(opt.unit)}`;
+  return opt?.floor ? `${base}?tang=${opt.floor}` : base;
+}
 
 export interface HighriseBuilding {
   id: string;

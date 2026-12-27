@@ -6,7 +6,7 @@ import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 're
 import maplibregl, { type GeoJSONSource, type Map as MlMap } from 'maplibre-gl';
 import type { GeoJsonGeometry, HighriseBuilding, HighriseBuildingDetail, HighriseImage, HighriseUnit, ImagePlacement, SaleStatus } from '@/shared/types';
 import { Local, placementCorners } from '@/lib/highrise3d';
-import { layoutsFor, SALE_STATUSES, SALE_STATUS_LABEL, UNIT_WORKFLOW_LABEL, type UnitWorkflow } from '@/shared/types';
+import { highriseHref, layoutsFor, SALE_STATUSES, SALE_STATUS_LABEL, UNIT_WORKFLOW_LABEL, type UnitWorkflow } from '@/shared/types';
 import { api, upload } from '@/lib/api';
 import { baseStyle } from '@/lib/imagery';
 import { geometryBBox } from '@/lib/property';
@@ -47,7 +47,7 @@ export default function AdminHighriseBuildingPage() {
         <h1>{b.name} <span className="muted" style={{ fontWeight: 400, fontSize: 16 }}>{b.projectName}</span></h1>
         <div className="row">
           <Link href="/admin/highrise">← Danh sách tòa</Link>
-          {b.status === 'published' && <a className="btn ghost" href={`/cao-tang?toa=${b.id}`} target="_blank" rel="noreferrer">Xem trên trang Cao tầng ↗</a>}
+          {b.status === 'published' && <a className="btn ghost" href={highriseHref({ code: b.code, projectId: b.projectId, projectName: b.projectName })} target="_blank" rel="noreferrer">Xem trên trang Cao tầng ↗</a>}
         </div>
       </div>
 

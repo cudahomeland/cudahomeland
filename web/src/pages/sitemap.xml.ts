@@ -1,16 +1,18 @@
 import type { APIRoute } from 'astro';
 import { allDocuments, allNews, allProjects, allProperties, xml } from '@/server/feed';
-import { documentHref, projectHref, propertyHref } from '@/shared/types';
+import { documentHref, highriseHref, projectHref, propertyHref, type HighriseBuilding } from '@/shared/types';
+import { apiGet } from '@/server/api';
 
 export const GET: APIRoute = async ({ site }) => {
   const base = site!;
-  const [news, props, projects, docs] = await Promise.all([allNews(), allProperties(), allProjects(), allDocuments()]);
+  const [news, props, projects, docs, hr] = await Promise.all([allNews(), allProperties(), allProjects(), allDocuments(), apiGet<{ buildings: HighriseBuilding[] }>('/highrise')]);
   const u = (path: string, lastmod?: string | null, priority = '0.6', freq = 'weekly') =>
     `<url><loc>${xml(new URL(path, base).href)}</loc>${lastmod ? `<lastmod>${lastmod.slice(0, 10)}</lastmod>` : ''}<changefreq>${freq}</changefreq><priority>${priority}</priority></url>`;
   const urls = [
     u('/', null, '1.0', 'daily'),
     u('/tin-tuc', news[0]?.publishedAt, '0.8', 'daily'),
     u('/cao-tang', null, '0.8'),
+    ...(hr?.buildings ?? []).map((b) => u(highriseHref(b), null, '0.7')),
     u('/tai-lieu', null, '0.6'),
     u('/lien-he', null, '0.5', 'monthly'),
     ...projects.filter((p) => p.code).map((p) => u(projectHref(p), null, '0.9', 'daily')),
