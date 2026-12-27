@@ -1349,10 +1349,11 @@ a.ct-item:hover { border-color: var(--accent); transform: translateY(-1px); tran
   .hr-unit-panel .sheet-handle span { background: rgba(255,255,255,.55); }
   .hr-unit-panel > header { flex-shrink: 0; padding-top: 4px; }
   .hr-unit-panel.sheet-peek .hr-unit-body { overflow: hidden; }
-  /* khung căn mở: ẩn danh sách phía sau, bản đồ co theo khung căn → kéo khung xuống là thấy tòa */
+  /* khung căn mở: ẩn danh sách phía sau. Bản đồ giữ nguyên cỡ (không co giãn theo lúc kéo → không lộ nền trắng
+     khi ảnh vệ tinh chưa kịp vẽ); khung căn trượt đè lên, tòa được canh vào phần bản đồ còn thấy phía trên khung */
   .hr-main.unit-open .hr-panel { visibility: hidden; }
-  .hr-main.unit-open .hr-map { bottom: calc(var(--unit-h, 80%) - 14px); }
-  .hr-main.unit-open:has(.hr-unit-panel.dragging) .hr-map { transition: none; }
+  .hr-main.unit-open .hr-map { bottom: 0; transition: none; }
+  .hr-main.unit-open .hr-map .maplibregl-ctrl-bottom-left, .hr-main.unit-open .hr-map .maplibregl-ctrl-bottom-right { bottom: calc(var(--unit-h, 80%) - 14px); }
   .hr-basemap { bottom: auto; top: 12px; }
   .hr-cell { width: 62px; }
 }
