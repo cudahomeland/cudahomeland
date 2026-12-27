@@ -1390,3 +1390,6 @@ a.ct-item:hover { border-color: var(--accent); transform: translateY(-1px); tran
 .hr-share-row { display: flex; align-items: flex-start; gap: 10px; }
 .hr-share-row .hr-share { flex-shrink: 0; }
 .hr-warn { margin: 0; flex: 1; font-size: 12px; line-height: 1.4; color: #92400e; background: #fffbeb; border: 1px solid #fcd34d; border-radius: 8px; padding: 6px 9px; }
+.hr-label-chips:empty { display: none; }
+.hr-label-head.click { cursor: pointer; pointer-events: auto; }
+.hr-label-head.click:hover, .hr-label-head.click.on { background: var(--accent2); }

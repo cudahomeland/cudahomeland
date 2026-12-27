@@ -431,3 +431,27 @@ test('Kinh doanh đăng căn trong quản trị → quản trị duyệt → tra
   await ok(sup.patch(`${P}/admin/users/${f.users.sales.id}`, { data: { phone: '' } }));
   await sctx.close(); await actx.close(); await page.close();
 });
+
+test('nhãn tòa trên bản đồ: chưa có căn đang bán → chỉ hiện tên tòa (bấm được); có căn bán → hiện “Còn N căn”', async ({ page }) => {
+  const admin = await login(f.users.admin.email, API_URL);
+  const code = uniq('TRONG');
+  const ox = Math.random() * 0.03; const oy = Math.random() * 0.02;
+  const b = await ok(admin.post(`${P}/admin/highrise`, { data: { projectId: f.projects.pub, code, name: code, floors: 12 } }), 201);
+  await ok(admin.patch(`${P}/admin/highrise/${b.id}`, { data: { footprint: ring(105.829 + ox, 21.0245 + oy), status: 'published' } }));
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/cao-tang');
+  const label = page.locator('.hr-label', { has: page.locator('.hr-label-head', { hasText: code }) });
+  await expect(label).toHaveCount(1);
+  await expect(label.locator('.hr-label-chips')).toBeHidden();
+  await expect(label).not.toContainText('Còn 0');
+  await label.locator('.hr-label-head').dispatchEvent('click');
+  await expect(page).toHaveURL(new RegExp(`/cao-tang/du-an-e2e-cong-khai/${code.toLowerCase()}$`));
+
+  await ok(admin.post(`${P}/admin/highrise/${b.id}/units/import`, { data: { rows: [{ floor: '5', axis: '1', unitType: '2 ngủ', price: '2 tỷ', pricePublic: 'Có', saleStatus: 'Đang mở bán' }] } }));
+  // trình duyệt mới (danh sách tòa được giữ 30 giây trong bộ nhớ đệm)
+  const ctx2 = await page.context().browser()!.newContext({ viewport: { width: 1440, height: 900 }, baseURL: test.info().project.use.baseURL });
+  const p2 = await ctx2.newPage();
+  await p2.goto('/cao-tang');
+  await expect(p2.locator('.hr-label', { has: p2.locator('.hr-label-head', { hasText: code }) }).locator('.hr-label-chips')).toContainText('Còn 1 căn');
+  await ctx2.close();
+});

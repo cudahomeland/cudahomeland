@@ -344,7 +344,16 @@ function HighriseMap({ buildings, sel, frame, floor, plan, basemap, onSelect, on
       el.appendChild(head);
       const chips = document.createElement('div');
       chips.className = 'hr-label-chips';
-      for (const b of list) {
+      // tòa lẻ chưa có căn đang bán: chỉ hiện tên tòa (bấm tên để mở), không hiện "Còn 0 căn"
+      if (list.length === 1 && !list[0].availableCount) {
+        const b = list[0];
+        head.classList.add('click');
+        head.setAttribute('role', 'button');
+        head.title = `${b.name} · ${b.unitCount} căn`;
+        if (b.id === sel?.id) head.classList.add('on');
+        head.onclick = (e) => { e.stopPropagation(); onSelectRef.current(b.id); };
+      }
+      for (const b of list.length === 1 && !list[0].availableCount ? [] : list) {
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.textContent = list.length > 1 ? chipName(b, list[0].block) : `Còn ${b.availableCount} căn`;
