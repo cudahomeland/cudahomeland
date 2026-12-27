@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import maplibregl, {
   GeoJSONSource, LayerSpecification, Map as MlMap, MapGeoJSONFeature, Popup, SourceSpecification,
 } from 'maplibre-gl';
+import { LocateControl } from '@/lib/locate';
 import type { BBox, GeoJsonFeatureCollection, GeoJsonGeometry, MapLayerConfig, PublicProject } from '@/shared/types';
 import { PROPERTY_TYPE_LABEL, SALE_STATUS_LABEL, propertyHref } from '@/shared/types';
 import {
@@ -256,7 +257,7 @@ export default function MapView(props: MapViewProps) {
     });
     mapRef.current = m;
     m.addControl(new maplibregl.NavigationControl({ showCompass: propsRef.current.showCompass !== false }), 'top-right');
-    m.addControl(new maplibregl.GeolocateControl({}), 'top-right');
+    m.addControl(new LocateControl(), 'top-right');
     m.addControl(new maplibregl.ScaleControl({ unit: 'metric' }), 'bottom-left');
 
     // Điện thoại: dòng ghi nguồn bản đồ để thu gọn (nút ⓘ) — MapLibre mặc định mở sẵn tới khi người dùng kéo bản đồ.

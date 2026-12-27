@@ -1393,3 +1393,6 @@ a.ct-item:hover { border-color: var(--accent); transform: translateY(-1px); tran
 .hr-label-chips:empty { display: none; }
 .hr-label-head.click { cursor: pointer; pointer-events: auto; }
 .hr-label-head.click:hover, .hr-label-head.click.on { background: var(--accent2); }
+/* Nút định vị (lib/locate.ts): ghi chú khi không lấy được vị trí */
+.locate-tip { position: absolute; z-index: 9; top: 12px; left: 50%; transform: translateX(-50%); width: min(360px, calc(100% - 24px)); background: #0f172a; color: #fff; font-size: 13px; line-height: 1.45; padding: 10px 34px 10px 12px; border-radius: 10px; box-shadow: 0 6px 20px rgba(0,0,0,.35); }
+.locate-tip button { position: absolute; top: 6px; right: 6px; border: 0; background: transparent; color: #fff; font-size: 14px; cursor: pointer; padding: 2px 6px; }

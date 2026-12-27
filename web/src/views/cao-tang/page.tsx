@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import maplibregl, { type GeoJSONSource, type Map as MlMap } from 'maplibre-gl';
+import { LocateControl } from '@/lib/locate';
 import { HighriseLayer, siteFeatures, type FloorPlan } from '@/lib/highrise3d';
 import type { HighriseBuilding, HighriseBuildingDetail, HighriseImage, HighriseUnit } from '@/shared/types';
 import { bedroomsOf, buildingSlug, floorPlansFor, highriseHref, layoutsFor, projectSlug, SALE_STATUS_LABEL, unitSlug } from '@/shared/types';
@@ -252,7 +253,7 @@ function HighriseMap({ buildings, sel, frame, floor, plan, basemap, onSelect, on
     });
     // Giống trang chủ: phóng to/thu nhỏ, nút định vị; hướng + 2D/3D do vòng điều hướng góc phải dưới
     m.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
-    m.addControl(new maplibregl.GeolocateControl({}), 'top-right');
+    m.addControl(new LocateControl(), 'top-right');
     // Điện thoại: dòng ghi nguồn bản đồ thu về nút ⓘ (giống trang chủ); người dùng tự bấm ⓘ mở thì để yên
     let attribUserOpened = false;
     const collapseAttrib = () => {
