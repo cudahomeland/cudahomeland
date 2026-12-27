@@ -262,26 +262,13 @@ test('điện thoại: bảng dưới kéo lên/xuống, chọn căn mở bảng
   const unitPanel = page.locator('.hr-unit-panel');
   await expect(unitPanel.locator('.hr-price')).toBeVisible();
   await expect(unitPanel).toHaveClass(/sheet-full/);
-  const selY = async () => Number(await page.locator('.hr-map').evaluate((e) => (e as HTMLElement).dataset.selY));
-  const towerAbove = async () => {
-    await page.waitForTimeout(1300);
-    const top = (await unitPanel.boundingBox())!.y, mapTop = (await page.locator('.hr-map').boundingBox())!.y;
-    const y = await selY();
-    expect(y).toBeGreaterThan(mapTop);
-    expect(y).toBeLessThan(top);
-  };
-  await towerAbove();
+  await page.waitForTimeout(800);
   await page.screenshot({ path: 'test-results/highrise-mobile-unit.png' });
   const unitMap = await mapH();
-  const unitTop = async () => (await unitPanel.boundingBox())!.y;
-  const topFull = await unitTop();
   await swipe(560);
   await expect(unitPanel).toHaveClass(/sheet-peek/);
   await expect(unitPanel.locator('header h2')).toBeInViewport(); // vẫn thấy mã căn
-  // khung căn trượt xuống để lộ bản đồ; bản đồ giữ nguyên cỡ suốt lúc kéo (co giãn liên tục làm lộ nền trắng)
-  expect(await unitTop()).toBeGreaterThan(topFull + 300);
-  expect(await mapH()).toBe(unitMap);
-  await towerAbove();
+  expect(await mapH()).toBeGreaterThan(unitMap + 300);
   await page.waitForTimeout(800);
   await page.screenshot({ path: 'test-results/highrise-mobile-unit-peek.png' });
   await swipe(-300);

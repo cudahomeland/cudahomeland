@@ -384,29 +384,12 @@ function HighriseMap({ buildings, sel, frame, floor, plan, basemap, onSelect, on
     const b = geometryBBox(sel.footprint)!;
     const wide = window.innerWidth > 900;
     const first = lastSel.current !== sel.id;
-    // vị trí giữa chân tòa trên màn hình sau khi bay xong (kiểm thử tự động đọc)
-    const markSel = () => {
-      const p = map.project([(b[0] + b[2]) / 2, (b[1] + b[3]) / 2]);
-      const r = map.getContainer().getBoundingClientRect();
-      map.getContainer().dataset.selX = String(Math.round(p.x + r.left));
-      map.getContainer().dataset.selY = String(Math.round(p.y + r.top));
-    };
     if (!wide && !first) {
-      // điện thoại: kéo khung căn / đóng căn → canh lại tòa vào phần bản đồ còn thấy (khung căn đè lên phía dưới)
+      // điện thoại: kéo khung căn / đóng căn → bản đồ đổi cao, canh lại tòa sau khi co giãn xong
       const t = setTimeout(() => {
-        const m = map.getContainer().getBoundingClientRect();
-        const unitTop = document.querySelector('.hr-unit-panel')?.getBoundingClientRect().top;
-        const cover = unitTop != null ? Math.max(0, m.bottom - unitTop) : 0;
-        const h = m.height - cover;
+        const h = map.getContainer().clientHeight;
         const pad = h < 260 ? 16 : 50;
-        // fitBounds với lề dưới rất lớn khi bản đồ nghiêng 3D đặt tòa lệch xuống dưới khung → tự tính:
-        // mức phóng to vừa phần bản đồ còn thấy, rồi dời tâm lên giữa phần đó
-        const bounds: [[number, number], [number, number]] = [[b[0], b[1]], [b[2], b[3]]];
-        const cam = map.cameraForBounds(bounds, { padding: { top: pad + 20, bottom: pad, left: 40, right: 40 }, bearing: map.getBearing(), pitch: map.getPitch() });
-        const fitH = cam?.zoom != null ? cam.zoom - Math.max(0, Math.log2((m.height - 2 * pad - 20) / Math.max(40, h - 2 * pad - 20))) : map.getZoom();
-        map.easeTo({ center: [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2], zoom: Math.min(18, fitH), padding: { top: 0, bottom: 0, left: 0, right: 0 },
-          offset: [0, -cover / 2 + 10], bearing: map.getBearing(), pitch: map.getPitch(), duration: 600 });
-        map.once('moveend', markSel);
+        map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: { top: pad + 20, bottom: pad, left: 40, right: 40 }, maxZoom: 18, bearing: map.getBearing(), pitch: map.getPitch(), duration: 600 });
       }, 320);
       return () => clearTimeout(t);
     }
@@ -426,7 +409,11 @@ function HighriseMap({ buildings, sel, frame, floor, plan, basemap, onSelect, on
     }
     lastSel.current = sel.id;
     map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding, maxZoom: 18, pitch: first ? 60 : map.getPitch(), bearing: map.getBearing(), duration: first ? 1200 : 700 });
-    map.once('moveend', markSel);
+    // vị trí tòa trên màn hình sau khi bay xong (kiểm thử tự động đọc)
+    map.once('moveend', () => {
+      const p = map.project([(b[0] + b[2]) / 2, (b[1] + b[3]) / 2]);
+      map.getContainer().dataset.selX = String(Math.round(p.x + map.getContainer().getBoundingClientRect().left));
+    });
   }, [map, sel?.id, frame]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // 360°: tự xoay quanh tòa đang xem (hoặc tâm bản đồ)
