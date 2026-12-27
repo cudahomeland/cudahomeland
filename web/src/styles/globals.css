@@ -1343,7 +1343,16 @@ a.ct-item:hover { border-color: var(--accent); transform: translateY(-1px); tran
   .hr-peek small { flex: none; }
   .hr-peek { display: flex; align-items: baseline; gap: 10px; width: 100%; border: 0; background: none; padding: 2px 16px 10px; font: inherit; font-size: 15px; text-align: left; cursor: pointer; color: var(--accent-darker); }
   .hr-peek small { margin-left: auto; color: var(--muted); font-size: 12px; }
-  .hr-unit-panel { top: auto; left: 0; right: 0; bottom: 0; width: auto; height: 78%; border-radius: 14px 14px 0 0; z-index: 8; }
+  .hr-unit-panel { top: auto; left: 0; right: 0; bottom: 0; width: auto; height: var(--unit-h, 80%); border-radius: 14px 14px 0 0; z-index: 8; transition: height .25s ease; }
+  .hr-unit-panel.dragging { transition: none; }
+  .hr-unit-panel .sheet-handle { position: static; width: 100%; margin: 0; padding: 8px 0 4px; flex-shrink: 0; background: var(--accent-darker); border: 0; cursor: grab; touch-action: none; }
+  .hr-unit-panel .sheet-handle span { background: rgba(255,255,255,.55); }
+  .hr-unit-panel > header { flex-shrink: 0; padding-top: 4px; }
+  .hr-unit-panel.sheet-peek .hr-unit-body { overflow: hidden; }
+  /* khung căn mở: ẩn danh sách phía sau, bản đồ co theo khung căn → kéo khung xuống là thấy tòa */
+  .hr-main.unit-open .hr-panel { visibility: hidden; }
+  .hr-main.unit-open .hr-map { bottom: calc(var(--unit-h, 80%) - 14px); }
+  .hr-main.unit-open:has(.hr-unit-panel.dragging) .hr-map { transition: none; }
   .hr-basemap { bottom: auto; top: 12px; }
   .hr-cell { width: 62px; }
 }

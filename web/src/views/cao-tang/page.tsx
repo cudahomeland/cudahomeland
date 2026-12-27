@@ -84,6 +84,7 @@ export default function HighrisePage() {
   const mainRef = useRef<HTMLDivElement>(null);
   // Máy tính: nút Thu gọn ẩn bảng bên trái (giống trang dự án)
   const [panelHidden, setPanelHidden] = useState(false);
+  const [unitSnap, setUnitSnap] = useState('full');
   const hidePanel = panelHidden && !narrow;
   const panelRef = useRef<HTMLElement>(null);
   const sheet = useBottomSheet(narrow, mainRef, panelRef);
@@ -162,8 +163,8 @@ export default function HighrisePage() {
         <SocialLinksBar className="tb-social" />
       </header>
 
-      <div ref={mainRef} className={`hr-main${narrow ? ` has-sheet sheet-${sheet.snap}` : ''}${hidePanel ? ' panel-hidden' : ''}`}>
-        <HighriseMap buildings={buildings} sel={sel} frame={`${!!(unit && detail)}|${hidePanel}`} floor={shownFloor} plan={floorPlan} basemap={basemap} onSelect={selectBuilding}
+      <div ref={mainRef} className={`hr-main${narrow ? ` has-sheet sheet-${sheet.snap}` : ''}${narrow && unit && detail ? ' unit-open' : ''}${hidePanel ? ' panel-hidden' : ''}`}>
+        <HighriseMap buildings={buildings} sel={sel} frame={`${!!(unit && detail)}|${hidePanel}|${narrow && unit ? unitSnap : ''}`} floor={shownFloor} plan={floorPlan} basemap={basemap} onSelect={selectBuilding}
           onFloor={(f) => { setFloor(f); setUnitId(null); setPanelHidden(false); if (sheet.snap === 'peek') openSheet('half'); }}
           floorTip={(f) => { const n = detail?.units.filter((u) => u.floor === f && u.saleStatus === 'available').length ?? 0; return `${detail ? floorName(f, detail.podiumFloors) : `Tầng ${f}`}${n ? ` · còn ${n} căn` : ''} – bấm để xem`; }} />
 
@@ -199,7 +200,7 @@ export default function HighrisePage() {
           )}
         </aside>
 
-        {unit && detail && <UnitPanel d={detail} u={unit} onClose={() => setUnitId(null)} onZoom={setZoomImg} />}
+        {unit && detail && <UnitPanel key={unit.id} d={detail} u={unit} sheetIn={narrow ? mainRef : null} onSnap={setUnitSnap} onClose={() => { setUnitId(null); if (narrow) openSheet('half'); }} onZoom={setZoomImg} />}
       </div>
 
       {matrix && detail && <MatrixDialog d={detail} onClose={() => setMatrix(false)} onPick={(u) => { setFloor(u.floor); setUnitId(u.id); setMatrix(false); }} />}
@@ -360,7 +361,15 @@ function HighriseMap({ buildings, sel, frame, floor, plan, basemap, onSelect, on
     const b = geometryBBox(sel.footprint)!;
     const wide = window.innerWidth > 900;
     const first = lastSel.current !== sel.id;
-    if (!wide && !first) return; // điện thoại: khung căn che dưới, giữ nguyên bản đồ
+    if (!wide && !first) {
+      // điện thoại: kéo khung căn / đóng căn → bản đồ đổi cao, canh lại tòa sau khi co giãn xong
+      const t = setTimeout(() => {
+        const h = map.getContainer().clientHeight;
+        const pad = h < 260 ? 16 : 50;
+        map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: { top: pad + 20, bottom: pad, left: 40, right: 40 }, maxZoom: 18, bearing: map.getBearing(), pitch: map.getPitch(), duration: 600 });
+      }, 320);
+      return () => clearTimeout(t);
+    }
     let padding = { top: 70, bottom: 40, left: 40, right: 40 };
     if (wide) {
       const m = map.getContainer().getBoundingClientRect();
@@ -543,7 +552,25 @@ function FloorPanel({ d, floor, setFloor, unitId, setUnit, typeFilter, setTypeFi
 
 // ---------------------------------------------------------------- Chi tiết căn
 
-function UnitPanel({ d, u, onClose, onZoom }: { d: HighriseBuildingDetail; u: HighriseUnit; onClose: () => void; onZoom: (i: HighriseImage) => void }) {
+function UnitPanel({ d, u, sheetIn, onSnap, onClose, onZoom }: {
+  onSnap: (s: string) => void;
+  d: HighriseBuildingDetail; u: HighriseUnit; onClose: () => void; onZoom: (i: HighriseImage) => void;
+  /** điện thoại: khung căn là tấm kéo lên/xuống trong phần chứa này (đặt --unit-h) */
+  sheetIn: React.RefObject<HTMLDivElement | null> | null;
+}) {
+  const ref = useRef<HTMLElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const noRef = useRef<HTMLDivElement>(null);
+  // nấc thu nhỏ = thanh kéo + tiêu đề căn (đo thật, vì mã căn dài có thể xuống dòng)
+  const [peek, setPeek] = useState(108);
+  useEffect(() => {
+    const el = ref.current;
+    if (!sheetIn || !el) return;
+    const h = (el.querySelector('.sheet-handle') as HTMLElement | null)?.offsetHeight ?? 0;
+    setPeek(h + (el.querySelector('header') as HTMLElement).offsetHeight);
+  }, [sheetIn, u.id]);
+  const us = useBottomSheet(!!sheetIn, sheetIn ?? noRef, ref, { varName: '--unit-h', peek, half: 0.42, full: 0.8, initial: 'full', scroller: bodyRef });
+  useEffect(() => { onSnap(us.snap); }, [us.snap]); // eslint-disable-line react-hooks/exhaustive-deps
   const layouts = layoutsFor(d.images, u);
   const perM2 = u.price && u.areaNet ? u.price / u.areaNet : null;
   const [copied, setCopied] = useState(false);
@@ -556,7 +583,8 @@ function UnitPanel({ d, u, onClose, onZoom }: { d: HighriseBuildingDetail; u: Hi
     } catch { /* người dùng huỷ */ }
   };
   return (
-    <section className="hr-unit-panel" aria-label={`Căn ${u.code}`}>
+    <section ref={ref} className={`hr-unit-panel${sheetIn ? ` sheet-${us.snap}` : ''}`} aria-label={`Căn ${u.code}`}>
+      {sheetIn && <button type="button" className="sheet-handle" aria-label="Kéo xuống để xem tòa nhà, kéo lên để xem chi tiết căn" onClick={us.toggle}><span /></button>}
       <header>
         <div>
           <h2>{u.code} {u.unitType && <small>{u.unitType}</small>}</h2>
@@ -564,7 +592,7 @@ function UnitPanel({ d, u, onClose, onZoom }: { d: HighriseBuildingDetail; u: Hi
         </div>
         <button type="button" className="hr-x" onClick={onClose} aria-label="Đóng">✕</button>
       </header>
-      <div className="hr-unit-body">
+      <div ref={bodyRef} className="hr-unit-body">
         <div className="hr-price-row">
           <span className="hr-price">{u.saleStatus === 'sold' ? 'Đã bán' : fmtUnitPrice(u.price)}</span>
           <span className="hr-status" style={{ background: UNIT_STATUS_COLOR[u.saleStatus] }}>{SALE_STATUS_LABEL[u.saleStatus]}</span>

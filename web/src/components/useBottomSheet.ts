@@ -10,30 +10,50 @@ export type SheetSnap = 'peek' | 'half' | 'full';
 const PEEK = 88; // px: thanh kéo + dòng tiêu đề
 const ORDER: SheetSnap[] = ['peek', 'half', 'full'];
 
-export function useBottomSheet(enabled: boolean, container: RefObject<HTMLElement | null>, sheet: RefObject<HTMLElement | null>) {
-  const [snap, setSnap] = useState<SheetSnap>('half');
+export type SheetOptions = {
+  /** biến CSS nhận chiều cao (mặc định --sheet-h) */
+  varName?: string;
+  /** chiều cao nấc thu nhỏ (px) */
+  peek?: number;
+  /** tỉ lệ chiều cao nấc nửa / toàn màn hình so với phần chứa (mặc định 0.45 / gần hết) */
+  half?: number;
+  full?: number;
+  initial?: SheetSnap;
+  /** phần tử cuộn bên trong (mặc định chính sheet) */
+  scroller?: RefObject<HTMLElement | null>;
+};
+
+export function useBottomSheet(enabled: boolean, container: RefObject<HTMLElement | null>, sheet: RefObject<HTMLElement | null>, opts: SheetOptions = {}) {
+  const VAR = opts.varName ?? '--sheet-h';
+  const PK = opts.peek ?? PEEK;
+  const HALF = opts.half ?? 0.45;
+  const FULL = opts.full;
+  const scroller = opts.scroller ?? sheet;
+  const [snap, setSnap] = useState<SheetSnap>(opts.initial ?? 'half');
   const snapRef = useRef(snap);
   snapRef.current = snap;
 
   const heightOf = useCallback((s: SheetSnap) => {
     const H = container.current?.clientHeight ?? window.innerHeight;
-    if (s === 'peek') return PEEK;
-    if (s === 'half') return Math.round(H * 0.45);
-    return H - 8; // toàn màn hình: chừa một vệt bản đồ ở trên
-  }, [container]);
+    if (s === 'peek') return PK;
+    if (s === 'half') return Math.round(H * HALF);
+    return FULL ? Math.round(H * FULL) : H - 8; // toàn màn hình: chừa một vệt bản đồ ở trên
+  }, [container, PK, HALF, FULL]);
 
   const apply = useCallback((h: number) => {
-    container.current?.style.setProperty('--sheet-h', `${Math.round(h)}px`);
-  }, [container]);
+    container.current?.style.setProperty(VAR, `${Math.round(h)}px`);
+  }, [container, VAR]);
 
   // Đặt chiều cao theo nấc (và khi đổi kích thước màn hình)
   useEffect(() => {
-    if (!enabled) { container.current?.style.removeProperty('--sheet-h'); return; }
+    if (!enabled) { container.current?.style.removeProperty(VAR); return; }
     apply(heightOf(snap));
     const on = () => apply(heightOf(snapRef.current));
     window.addEventListener('resize', on);
     return () => window.removeEventListener('resize', on);
-  }, [enabled, snap, apply, heightOf, container]);
+  }, [enabled, snap, apply, heightOf, container, VAR]);
+  // gỡ biến khi sheet biến mất (VD đóng khung căn)
+  useEffect(() => () => { container.current?.style.removeProperty(VAR); }, [container, VAR]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Kéo bằng cảm ứng / chuột
   useEffect(() => {
@@ -57,7 +77,7 @@ export function useBottomSheet(enabled: boolean, container: RefObject<HTMLElemen
         if (Math.abs(dy) < 6) return;
         const full = snapRef.current === 'full';
         // Ở nấc toàn màn hình: chỉ kéo sheet khi nội dung đã ở đầu và vuốt xuống; còn lại để cuộn
-        if (full && (el.scrollTop > 0 || dy < 0)) { mode = 'scroll'; return; }
+        if (full && ((scroller.current?.scrollTop ?? 0) > 0 || dy < 0)) { mode = 'scroll'; return; }
         mode = 'drag';
         el.classList.add('dragging');
       }
@@ -65,7 +85,7 @@ export function useBottomSheet(enabled: boolean, container: RefObject<HTMLElemen
       const now = performance.now();
       vel = (y - lastY) / Math.max(1, now - lastT); // px/ms, > 0 là xuống
       lastY = y; lastT = now;
-      const h = Math.max(PEEK, Math.min(heightOf('full'), startH - dy));
+      const h = Math.max(PK, Math.min(heightOf('full'), startH - dy));
       apply(h);
     };
     const end = () => {
@@ -83,7 +103,7 @@ export function useBottomSheet(enabled: boolean, container: RefObject<HTMLElemen
         } else {
           next = ORDER.reduce((a, b) => (Math.abs(heightOf(b) - h) < Math.abs(heightOf(a) - h) ? b : a));
         }
-        if (next !== 'full') el.scrollTop = 0;
+        if (next !== 'full' && scroller.current) scroller.current.scrollTop = 0;
         apply(heightOf(next));
         setSnap(next);
       }
@@ -114,7 +134,7 @@ export function useBottomSheet(enabled: boolean, container: RefObject<HTMLElemen
       el.removeEventListener('touchcancel', te);
       el.removeEventListener('mousedown', md);
     };
-  }, [enabled, sheet, apply, heightOf]);
+  }, [enabled, sheet, apply, heightOf, PK, scroller]);
 
   // Bấm thanh kéo: thu nhỏ → nửa → toàn màn hình → nửa
   const toggle = useCallback(() => {
