@@ -104,6 +104,8 @@ test('máy tính: chọn tòa trên danh sách → tầng → căn; bảng hàng
   await expect(panel.getByRole('heading', { name: / 2405/ })).toBeVisible();
   await expect(panel.locator('.hr-price')).toContainText('tỷ');
   await expect(panel.getByText('DT thông thủy')).toBeVisible();
+  // đơn giá = 3,59 tỷ ÷ 90,8 m² tim tường
+  await expect(panel.locator('dt', { hasText: 'Đơn giá' }).locator('xpath=following-sibling::dd')).toHaveText('39,5 tr/m²');
   await expect(panel.getByRole('note')).toContainText('cần được xác nhận lại trước khi giao dịch');
   // ảnh thiết kế căn (layout trục 05) hiện dưới nút Chia sẻ, đủ cao (không bị ép còn 2 px)
   const design = panel.locator('.hr-design-view');

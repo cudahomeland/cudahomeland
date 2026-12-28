@@ -595,7 +595,8 @@ function UnitPanel({ d, u, sheetIn, onSnap, onClose, onZoom }: {
   const us = useBottomSheet(!!sheetIn, sheetIn ?? noRef, ref, { varName: '--unit-h', peek, half: 0.42, full: 0.8, initial: 'full', scroller: bodyRef });
   useEffect(() => { onSnap(us.snap); }, [us.snap]); // eslint-disable-line react-hooks/exhaustive-deps
   const layouts = layoutsFor(d.images, u);
-  const perM2 = u.price && u.areaNet ? u.price / u.areaNet : null;
+  // đơn giá = tổng giá ÷ DT tim tường
+  const perM2 = u.price && u.areaGross ? u.price / u.areaGross : null;
   const [copied, setCopied] = useState(false);
   const [agentNote, setAgentNote] = useState<string | null>(null);
   const share = async () => {
