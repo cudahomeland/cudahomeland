@@ -95,6 +95,9 @@ test('máy tính: chọn tòa trên danh sách → tầng → căn; bảng hàng
   await page.locator('.hr-chips button', { hasText: '1N1VS' }).click();
   await expect(page.locator('.hr-unit')).toHaveCount(2);
   await page.locator('.hr-chips button', { hasText: 'Tất cả' }).click();
+  // dòng căn trong danh sách ghi DT tim tường (90,8 m²), không ghi DT thông thủy (85,5 m²)
+  await expect(page.locator('.hr-unit', { hasText: ' 2405' })).toContainText('90,8 m²');
+  await expect(page.locator('.hr-unit', { hasText: ' 2405' })).not.toContainText('85,5');
   // căn 05: có giá + layout
   await page.locator('.hr-unit', { hasText: ' 2405' }).click();
   const panel = page.locator('.hr-unit-panel');

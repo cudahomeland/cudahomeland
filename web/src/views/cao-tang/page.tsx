@@ -559,7 +559,7 @@ function FloorPanel({ d, floor, setFloor, unitId, setUnit, typeFilter, setTypeFi
                   <span className="hr-unit-axis">{u.axis}</span>
                   <span className="hr-unit-main">
                     <b>{u.code} <i style={{ background: UNIT_STATUS_COLOR[u.saleStatus] }} title={SALE_STATUS_LABEL[u.saleStatus]} /></b>
-                    <small>{[u.unitType, fmtM2(u.areaNet), u.direction].filter((x) => x && x !== '—').join(' · ')}</small>
+                    <small>{[u.unitType, fmtM2(u.areaGross), u.direction].filter((x) => x && x !== '—').join(' · ')}</small>
                   </span>
                   <span className="hr-unit-price">{u.saleStatus === 'sold' ? 'Đã bán' : fmtUnitPrice(u.price)}</span>
                 </button>
@@ -647,7 +647,7 @@ function UnitPanel({ d, u, sheetIn, onSnap, onClose, onZoom }: {
         )}
         <ConsultCard key={u.id} projects={[{ id: d.projectId, name: d.projectName }]} articleTitle={u.code}
           title="Nhận tư vấn căn này" lead={`Để lại SĐT nhận báo giá căn ${u.code}`}
-          message={`Quan tâm căn ${u.code} (${d.name}, tầng ${u.floor}, ${u.unitType ?? ''} ${u.areaNet ? `${u.areaNet} m²` : ''}) – từ trang Cao tầng`} />
+          message={`Quan tâm căn ${u.code} (${d.name}, tầng ${u.floor}, ${u.unitType ?? ''} ${u.areaGross ? `${u.areaGross} m²` : ''}) – từ trang Cao tầng`} />
       </div>
     </section>
   );
@@ -685,8 +685,8 @@ function MatrixDialog({ d, onClose, onPick }: { d: HighriseBuildingDetail; onClo
                     <td key={a}>
                       {u && (
                         <button type="button" className="hr-cell" style={{ background: UNIT_STATUS_COLOR[u.saleStatus] }} onClick={() => onPick(u)}
-                          title={`${u.code} · ${u.unitType ?? ''} · ${fmtM2(u.areaNet)} · ${SALE_STATUS_LABEL[u.saleStatus]}`}>
-                          <b>{u.unitType ?? u.axis}</b><small>{u.saleStatus === 'sold' ? 'Đã bán' : u.price ? fmtUnitPrice(u.price) : fmtM2(u.areaNet)}</small>
+                          title={`${u.code} · ${u.unitType ?? ''} · ${fmtM2(u.areaGross)} · ${SALE_STATUS_LABEL[u.saleStatus]}`}>
+                          <b>{u.unitType ?? u.axis}</b><small>{u.saleStatus === 'sold' ? 'Đã bán' : u.price ? fmtUnitPrice(u.price) : fmtM2(u.areaGross)}</small>
                         </button>
                       )}
                     </td>
