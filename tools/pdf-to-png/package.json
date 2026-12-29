@@ -1,0 +1,9 @@
+{
+  "name": "pdf-to-png",
+  "private": true,
+  "type": "module",
+  "description": "Dựng bản vẽ PDF quá nặng (trình duyệt không dựng được) thành ảnh PNG trên máy, bằng MuPDF",
+  "dependencies": {
+    "mupdf": "^1.28.6"
+  }
+}
