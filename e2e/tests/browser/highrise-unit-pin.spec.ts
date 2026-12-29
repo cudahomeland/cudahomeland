@@ -121,13 +121,13 @@ test('chấm vị trí trục căn trong quản trị → trang Cao tầng ghim 
   expect(pb.x).toBeGreaterThan(mapBox.x);
   expect(pb.x + pb.width).toBeLessThan(mapBox.x + mapBox.width);
   await p.screenshot({ path: 'test-results/unit-pin-3d.png' });
-  // trục 05 chỉ có một điểm (kiểu cũ) → ghim chấm đỏ, không có ranh
+  // trục 05 chỉ có một điểm (kiểu cũ, đã bỏ) → không đánh dấu gì
   await p.locator('.hr-unit', { hasText: ` ${code} 1505` }).click();
   await expect(p.locator('.hr-unit-panel').getByRole('heading', { name: / 1505/ })).toBeVisible();
-  await expect(pin).toBeVisible();
-  await expect(pin).not.toHaveClass(/ring/);
-  await expect(mark).toHaveCount(1);
+  await expect(pin).toBeHidden();
+  await expect(mark).toHaveCount(0);
   await expect(p.locator('.hr-pin-ring')).toBeHidden();
+  await expect(p.locator('.hr-floor .hr-plan-ring')).toHaveCount(0);
   // căn chưa vẽ ranh (1507) → không có ghim, nhãn tòa vẫn ẩn
   await p.locator('.hr-unit', { hasText: ` ${code} 1507` }).click();
   await expect(p.locator('.hr-unit-panel').getByRole('heading', { name: / 1507/ })).toBeVisible();
@@ -138,4 +138,16 @@ test('chấm vị trí trục căn trong quản trị → trang Cao tầng ghim 
   await expect(p.locator('.hr-labels').first()).toBeVisible();
   expect(errors).toEqual([]);
   await pub.close();
+
+  // quản trị: khung vẽ không còn điểm / nhãn trục; điểm kiểu cũ không được tính, bấm Lưu là xoá khỏi máy chủ
+  await page.reload();
+  await expect(tile).toContainText('Ranh căn: 2/12 trục');
+  await tile.getByRole('button', { name: 'Vẽ ranh căn' }).click();
+  await expect(dlg.locator('.hr-axpt-svg polygon')).toHaveCount(2);
+  await expect(dlg.locator('.hr-axpt-pin')).toHaveCount(0);
+  await expect(dlg.getByRole('button', { name: '05', exact: true })).not.toContainText('✓');
+  await dlg.getByRole('button', { name: 'Lưu ranh căn' }).click();
+  await expect(page.getByText('Đã lưu ranh 2 căn.')).toBeVisible();
+  const d2 = await ok(admin.get(`${P}/admin/highrise/${b.id}`));
+  expect(Object.keys(d2.images.find((i: { id: string }) => i.id === mb.id).axisPoints).sort()).toEqual(['01', '11']);
 });

@@ -992,6 +992,13 @@ export interface HighriseImage {
 /** Vị trí một trục căn trên ảnh mặt bằng: điểm [x, y] hoặc ranh căn [[x, y], …] (x, y: 0..1 từ góc trên trái ảnh) */
 export type AxisMark = [number, number] | [number, number][];
 
+/** Chỉ các trục đã vẽ ranh căn (bỏ dữ liệu cũ dạng một điểm). */
+export function axisRings(m: Record<string, AxisMark> | null | undefined): Record<string, [number, number][]> {
+  const out: Record<string, [number, number][]> = {};
+  for (const [k, v] of Object.entries(m ?? {})) if (Array.isArray(v[0])) out[k] = v as [number, number][];
+  return out;
+}
+
 /** Tâm và ranh (nếu có) của vị trí trục căn. */
 export function axisShape(m: AxisMark): { c: [number, number]; ring: [number, number][] | null } {
   if (!Array.isArray(m[0])) return { c: m as [number, number], ring: null };

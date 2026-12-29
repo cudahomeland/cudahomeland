@@ -5,7 +5,7 @@ import maplibregl, { type GeoJSONSource, type Map as MlMap } from 'maplibre-gl';
 import { LocateControl } from '@/lib/locate';
 import { HighriseLayer, placementPoint, siteFeatures, type FloorPlan } from '@/lib/highrise3d';
 import type { HighriseBuilding, HighriseBuildingDetail, HighriseImage, HighriseUnit } from '@/shared/types';
-import { axisShape, bedroomsOf, buildingSlug, floorPlansFor, highriseHref, layoutsFor, projectSlug, SALE_STATUS_LABEL, unitSlug } from '@/shared/types';
+import { axisRings, axisShape, bedroomsOf, buildingSlug, floorPlansFor, highriseHref, layoutsFor, projectSlug, SALE_STATUS_LABEL, unitSlug } from '@/shared/types';
 import { baseStyle, applyBasemap, type Basemap } from '@/lib/imagery';
 import { geometryBBox } from '@/lib/property';
 import { axesOf, floorName, fmtM2, fmtUnitPrice, UNIT_STATUS_COLOR } from '@/lib/highrise';
@@ -166,10 +166,10 @@ export default function HighrisePage() {
   // Ghim căn đang xem trên mặt sàn 3D: vị trí trục căn đã chấm trên ảnh mặt bằng tầng của căn (trong quản trị)
   const unitPin = useMemo<UnitPin | null>(() => {
     if (!unit || !detail || detail.id !== selId || shownFloor !== unit.floor) return null;
-    const img = floorPlansFor(detail.images, unit.floor).find((i) => i.placement && i.width && i.height && i.axisPoints?.[unit.axis]);
+    const img = floorPlansFor(detail.images, unit.floor).find((i) => i.placement && i.width && i.height && axisRings(i.axisPoints)[unit.axis]);
     if (!img) return null;
     const k = img.height! / img.width!;
-    const s = axisShape(img.axisPoints![unit.axis]);
+    const s = axisShape(axisRings(img.axisPoints)[unit.axis]);
     return { label: unitSlug(unit).toUpperCase(), lngLat: placementPoint(img.placement!, k, s.c), z: unit.floor * detail.floorHeight + 0.05,
       ring: s.ring?.map((p) => placementPoint(img.placement!, k, p)) ?? null };
   }, [unit, detail, selId, shownFloor]);
@@ -535,8 +535,8 @@ function FloorPanel({ d, floor, setFloor, unitId, setUnit, typeFilter, setTypeFi
   // Đang xem một căn: mặt bằng tầng của căn đó, ưu tiên ảnh đã chấm vị trí trục căn → đánh dấu căn trên ảnh
   const cur = unitId ? d.units.find((u) => u.id === unitId) ?? null : null;
   const curPlans = cur ? floorPlansFor(d.images, cur.floor) : [];
-  const plan = (cur && (curPlans.find((i) => i.axisPoints?.[cur.axis]) ?? curPlans[0])) || floorPlansFor(d.images, all ? ov ?? 0 : floor)[0];
-  const markRaw = cur && plan?.axisPoints?.[cur.axis];
+  const plan = (cur && (curPlans.find((i) => axisRings(i.axisPoints)[cur.axis]) ?? curPlans[0])) || floorPlansFor(d.images, all ? ov ?? 0 : floor)[0];
+  const markRaw = cur && plan ? axisRings(plan.axisPoints)[cur.axis] : null;
   const mark = markRaw ? axisShape(markRaw) : null;
   const allAvail = d.units.filter((u) => u.saleStatus === 'available').length;
   // Cả tòa: ▼ xuống tầng trên cùng, ▲ lên tầng 1 (bắt đầu lọc theo tầng)

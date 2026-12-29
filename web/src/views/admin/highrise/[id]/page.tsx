@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { FormEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import maplibregl, { type GeoJSONSource, type Map as MlMap } from 'maplibre-gl';
-import { axisShape, type AxisMark } from '@/shared/types';
+import { axisRings, axisShape, type AxisMark } from '@/shared/types';
 import type { GeoJsonGeometry, HighriseBuilding, HighriseBuildingDetail, HighriseImage, HighriseUnit, ImagePlacement, SaleStatus } from '@/shared/types';
 import { Local, placementCorners } from '@/lib/highrise3d';
 import { highriseHref, layoutsFor, SALE_STATUSES, SALE_STATUS_LABEL, UNIT_WORKFLOW_LABEL, type UnitWorkflow } from '@/shared/types';
@@ -757,7 +757,8 @@ function ImageTile({ i, b, canEdit, run }: { i: HighriseImage; b: HighriseBuildi
   const [edit, setEdit] = useState(false);
   const [pointing, setPointing] = useState(false);
   const axes = i.kind === 'floor' ? planAxes(i, b) : [];
-  const placed = axes.filter((a) => i.axisPoints?.[a]).length;
+  const rings = axisRings(i.axisPoints);
+  const placed = axes.filter((a) => rings[a]).length;
   const [v, setV] = useState({ title: i.title ?? '', floorFrom: i.floorFrom ? String(i.floorFrom) : '', floorTo: i.floorTo ? String(i.floorTo) : '', axes: i.axes.join(', ') });
   const range = i.floorFrom ? (i.floorFrom === i.floorTo ? `Tầng ${i.floorFrom}` : `Tầng ${i.floorFrom}–${i.floorTo}`) : 'Mọi tầng';
   return (
@@ -795,7 +796,7 @@ function ImageTile({ i, b, canEdit, run }: { i: HighriseImage; b: HighriseBuildi
 /** Trục căn của các tầng mà ảnh mặt bằng áp dụng (theo căn đã nhập), cộng các trục đã chấm sẵn. */
 function planAxes(i: HighriseImage, b: HighriseBuildingDetail): string[] {
   const from = i.floorFrom ?? 1, to = i.floorTo ?? i.floorFrom ?? b.floors;
-  return axesOf([...b.units.filter((u) => u.floor >= from && u.floor <= to), ...Object.keys(i.axisPoints ?? {}).map((axis) => ({ axis }))]);
+  return axesOf([...b.units.filter((u) => u.floor >= from && u.floor <= to), ...Object.keys(axisRings(i.axisPoints)).map((axis) => ({ axis }))]);
 }
 
 /**
@@ -805,9 +806,10 @@ function planAxes(i: HighriseImage, b: HighriseBuildingDetail): string[] {
  */
 function AxisPointsDialog({ i, axes: initAxes, onClose, run }: { i: HighriseImage; axes: string[]; onClose: () => void; run: (fn: () => Promise<string | void>) => void }) {
   type XY = [number, number];
-  const [pts, setPts] = useState<Record<string, AxisMark>>(() => ({ ...(i.axisPoints ?? {}) }));
+  // chỉ giữ ranh căn; điểm kiểu cũ bị bỏ (lưu lại là xoá khỏi máy chủ)
+  const [pts, setPts] = useState<Record<string, AxisMark>>(() => axisRings(i.axisPoints));
   const [axes, setAxes] = useState(initAxes);
-  const [cur, setCurRaw] = useState<string | null>(() => initAxes.find((a) => !i.axisPoints?.[a]) ?? initAxes[0] ?? null);
+  const [cur, setCurRaw] = useState<string | null>(() => initAxes.find((a) => !pts[a]) ?? initAxes[0] ?? null);
   const [draft, setDraft] = useState<XY[]>([]);
   const [drag, setDrag] = useState<{ a: XY; b: XY; px: XY; moved: boolean } | null>(null);
   const [extra, setExtra] = useState('');
@@ -845,7 +847,10 @@ function AxisPointsDialog({ i, axes: initAxes, onClose, run }: { i: HighriseImag
     return () => sc.removeEventListener('wheel', wheel);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  const dirty = JSON.stringify(pts) !== JSON.stringify(i.axisPoints ?? {});
+  const orig = axisRings(i.axisPoints);
+  const dirty = JSON.stringify(pts) !== JSON.stringify(orig);
+  // còn điểm kiểu cũ trên máy chủ → cho bấm Lưu để xoá
+  const hasOld = Object.keys(i.axisPoints ?? {}).length > Object.keys(orig).length;
   const setCur = (a: string | null) => { setCurRaw(a); setDraft([]); };
   const close = () => { if (!dirty || confirm('Bỏ các ranh căn chưa lưu?')) onClose(); };
   const frac = (e: { clientX: number; clientY: number }): XY => {
@@ -945,10 +950,6 @@ function AxisPointsDialog({ i, axes: initAxes, onClose, run }: { i: HighriseImag
               {draft.length > 0 && <polyline className="draft" points={poly(drag?.moved ? draft : [...draft, ...(drag ? [drag.b] : [])])} />}
             </svg>
             {draft.map(([x, y], k) => <span key={k} className={`hr-axpt-vx${k === 0 && draft.length >= 3 ? ' first' : ''}`} style={{ left: `${x * 100}%`, top: `${y * 100}%` }} />)}
-            {Object.entries(pts).map(([a, m]) => { const { c: [x, y] } = axisShape(m); return (
-              <span key={a} className={`hr-axpt-pin${a === cur ? ' on' : ''}`} style={{ left: `${x * 100}%`, top: `${y * 100}%` }}
-                onPointerDown={(e) => e.stopPropagation()} onPointerUp={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); setCur(a); }} title={`Trục ${a}`}>{a}</span>
-            ); })}
           </div>
         </div>
         <div className="row hr-axpt-foot">
@@ -958,7 +959,7 @@ function AxisPointsDialog({ i, axes: initAxes, onClose, run }: { i: HighriseImag
           {cur && pts[cur] && !draft.length && <button type="button" className="btn small" onClick={() => { const { [cur]: _, ...rest } = pts; setPts(rest); }}>Xoá ranh trục {cur}</button>}
           <span style={{ flex: 1 }} />
           <button type="button" className="btn" onClick={close}>Đóng</button>
-          <button type="button" className="btn primary" disabled={!dirty || saving} onClick={save}>{saving ? 'Đang lưu…' : 'Lưu ranh căn'}</button>
+          <button type="button" className="btn primary" disabled={(!dirty && !hasOld) || saving} onClick={save}>{saving ? 'Đang lưu…' : 'Lưu ranh căn'}</button>
         </div>
       </div>
     </Dialog>
