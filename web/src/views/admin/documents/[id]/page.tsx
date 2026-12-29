@@ -2,9 +2,9 @@
 
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { DOCUMENT_CATEGORIES, type AdminDocument, type AdminProject, type DocumentCategory, type DocumentFile } from '@/shared/types';
-import { api, NEWS_STATUS_LABEL, upload } from '@/lib/api';
+import { api, formatBytes, NEWS_STATUS_LABEL, upload } from '@/lib/api';
 import { fmtNewsDate } from '@/lib/markdown';
 import { FileBadge, fmtSize, VIEWABLE } from '@/components/Documents';
 import { ProjectPicker } from '@/components/ProjectPicker';
@@ -33,6 +33,28 @@ export default function DocumentEditorPage() {
   const [progress, setProgress] = useState<number | null>(null);
   /** Đang tải lên file thứ mấy / tổng số file */
   const [step, setStep] = useState<{ i: number; n: number } | null>(null);
+  /** File đang gửi: tên, cỡ, lúc bắt đầu; byte đã gửi / tổng; tốc độ (byte/giây, trung bình 4 giây gần nhất) */
+  const [xfer, setXfer] = useState<{ name: string; size: number; started: number } | null>(null);
+  const [sent, setSent] = useState<{ loaded: number; total: number } | null>(null);
+  const [speed, setSpeed] = useState<number | null>(null);
+  const [prep, setPrep] = useState<string | null>(null);
+  const samples = useRef<{ t: number; b: number }[]>([]);
+  const [, tick] = useState(0);
+  useEffect(() => {
+    if (!xfer) return;
+    const t = setInterval(() => tick((x) => x + 1), 1000);
+    return () => clearInterval(t);
+  }, [xfer]);
+  const onProgress = useCallback((pct: number, loaded?: number, total?: number) => {
+    setProgress(pct);
+    if (loaded == null || !total) return;
+    setSent({ loaded, total });
+    const now = Date.now();
+    const q = samples.current.filter((x) => now - x.t < 4000);
+    q.push({ t: now, b: loaded });
+    samples.current = q;
+    if (q.length > 1 && now - q[0].t > 500) setSpeed(Math.max(0, (loaded - q[0].b) / ((now - q[0].t) / 1000)));
+  }, []);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -129,13 +151,17 @@ export default function DocumentEditorPage() {
       for (const [i, file] of files.entries()) {
         setStep({ i: i + 1, n: files.length });
         setProgress(0);
+        setXfer({ name: file.name, size: file.size, started: Date.now() });
+        setSent(null); setSpeed(null); samples.current = [];
         const fd = new FormData();
         fd.append('file', file);
         try {
-          setDoc(await upload<AdminDocument>(`/admin/documents/${id}/files`, fd, setProgress));
+          setDoc(await upload<AdminDocument>(`/admin/documents/${id}/files`, fd, onProgress, setPrep));
           ok++;
         } catch (err) {
           failed.push(`${file.name} (${(err as Error).message})`);
+        } finally {
+          setXfer(null); setSent(null); setSpeed(null); setPrep(null);
         }
       }
       if (failed.length) {
@@ -234,6 +260,27 @@ export default function DocumentEditorPage() {
             </button>
             <input ref={fileInput} type="file" accept={ACCEPT} multiple hidden onChange={onFiles} />
           </div>
+          {xfer && (() => {
+            const pct = sent ? Math.round((sent.loaded / sent.total) * 100) : null;
+            const left = sent && speed && speed > 1000 ? (sent.total - sent.loaded) / speed : null;
+            return (
+              <div className="upload-panel busy doc-upload" role="status" aria-live="polite">
+                <div className="upload-head">
+                  <b>{prep ?? `Đang gửi file${step && step.n > 1 ? ` ${step.i}/${step.n}` : ''} lên máy chủ…`}</b>
+                  {pct !== null && <span className="upload-pct">{pct}%</span>}
+                </div>
+                <div className="upload-bar"><i style={{ width: `${pct ?? 100}%`, opacity: pct === null ? 0.35 : 1 }} /></div>
+                <div className="upload-stats muted small">
+                  <span>{xfer.name} · {formatBytes(xfer.size)}</span>
+                  {sent && <span>Đã gửi {formatBytes(sent.loaded)} / {formatBytes(sent.total)}</span>}
+                  {sent && speed != null && <span>{formatBytes(speed)}/s</span>}
+                  {left != null && <span>còn khoảng {fmtClock(left)}</span>}
+                  <span>Đã chạy {fmtClock((Date.now() - xfer.started) / 1000)}</span>
+                </div>
+                <p className="muted small" style={{ margin: '6px 0 0' }}>Giữ tab này mở cho tới khi tải xong.</p>
+              </div>
+            );
+          })()}
           <p className="muted small" style={{ margin: 0 }}>
             Chọn được <b>nhiều file cùng lúc</b> (giữ Ctrl hoặc Shift khi chọn, hoặc Ctrl+A để chọn hết) – tất cả gộp vào tài liệu này,
             tối đa {MAX_FILES} file. Nhận PDF, Word, Excel, PowerPoint, ảnh JPG/PNG/WebP, bản vẽ DWG/DXF, file nén ZIP – mỗi file tối đa {MAX_MB} MB.
@@ -246,4 +293,12 @@ export default function DocumentEditorPage() {
       {dirty && <p className="muted small">• Có thay đổi chưa lưu.</p>}
     </div>
   );
+}
+
+function fmtClock(sec: number): string {
+  const x = Math.max(0, Math.round(sec));
+  if (x < 60) return `${x} giây`;
+  const m = Math.floor(x / 60);
+  if (m < 60) return `${m} phút ${String(x % 60).padStart(2, '0')} giây`;
+  return `${Math.floor(m / 60)} giờ ${String(m % 60).padStart(2, '0')} phút`;
 }

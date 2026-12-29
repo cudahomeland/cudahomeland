@@ -26,8 +26,21 @@ test('PDF 70 MB: tải theo từng phần, lưu đủ byte; API chặn sai đị
   await page.getByLabel(/Tên tài liệu/).fill(`Quy hoạch lớn ${tag}`);
   const calls: string[] = [];
   page.on('request', (r) => { if (r.url().includes('/multipart')) calls.push(`${r.method()} ${new URL(r.url()).pathname.replace(/[0-9a-f-]{36}/g, ':id')}`); });
+  // mạng chậm 8 MB/s để thấy khung tiến độ: đã gửi / tổng, tốc độ, còn khoảng, đã chạy
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Network.enable');
+  await cdp.send('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: 8 * 1024 * 1024 });
   await page.locator('input[type=file]').setInputFiles(file);
+  const panel = page.locator('.doc-upload');
+  await expect(panel).toContainText('BC_QHC Xa Binh Minh_T102026_A.pdf · 70');
+  await expect(panel).toContainText(/Đã gửi [\d,.]+ (KB|MB) \/ 70[\d,.]* MB/, { timeout: 60_000 });
+  await expect(panel).toContainText(/[\d,.]+ (KB|MB)\/s/);
+  await expect(panel).toContainText(/còn khoảng \d+ giây/);
+  await expect(panel).toContainText(/Đã chạy \d+ giây/);
+  await expect(panel.locator('.upload-pct')).toHaveText(/^\d+%$/);
+  await page.screenshot({ path: 'test-results/doc-upload-progress.png' });
   await expect(page.getByText('Đã tải file lên.')).toBeVisible({ timeout: 200_000 });
+  await expect(panel).toHaveCount(0);
 
   expect(calls[0]).toBe('POST /api/v1/admin/documents/:id/multipart');
   expect(calls.filter((c) => c.startsWith('PUT'))).toHaveLength(9);
