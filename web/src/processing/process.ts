@@ -3,6 +3,21 @@
 import { dxfToGeoJson } from './dxf';
 import { FALLBACK_SIDES, MAX_PDF_THUMBS, MAX_SIDE, pdfToPng } from './pdf';
 import { processImage } from './raster';
+import { scanPdfWeight } from './pdfscan';
+
+/** Thông số kèm thông báo tiến độ: byte đã đọc / tổng; thời gian dự kiến và tối đa (giây) của bước đang chạy. */
+export interface StageInfo { done?: number; total?: number; etaSec?: number; limitSec?: number }
+
+/**
+ * Nét vẽ PDF (nén) tối đa dựng được trên trình duyệt. Đo bằng pdf.js giới hạn bộ nhớ 4 GB như một luồng trình duyệt:
+ * 9 MB → 22 s / 0,5 GB; 21 MB → 29 s / 1,2 GB; 76 MB → 146 s / 4,2 GB (sát giới hạn); 370 MB → hết 8 GB sau 16 phút.
+ */
+export const PDF_VECTOR_LIMIT = 80e6;
+/** Thời gian dựng dự kiến (giây) theo dung lượng nét vẽ: đọc ~2 s/MB + vẽ ~2 s/MB + phần cố định */
+export const pdfEtaSec = (vectorBytes: number) => Math.round(30 + (vectorBytes / 1e6) * 4);
+/** Quá lâu so với dự kiến → coi như luồng dựng đã chết (thường do hết bộ nhớ, trình duyệt không báo lỗi) */
+export const pdfLimitSec = (eta: number) => Math.max(600, eta * 4);
+const mb = (n: number) => (n / 1e6).toLocaleString('vi-VN', { maximumFractionDigits: 1 });
 
 export type FileKind = 'dxf' | 'dwg' | 'jpg' | 'png' | 'pdf';
 
@@ -21,7 +36,7 @@ export interface ProcessOptions {
   pdfThumbsDone?: number;
   /** Giới hạn cạnh dài ảnh dựng từ PDF (mặc định 12000 px) */
   pdfMaxSide?: number;
-  onProgress?: (msg: string) => void;
+  onProgress?: (msg: string, info?: StageInfo) => void;
 }
 
 /** Trả FormData chỉ chứa kết quả xử lý (status, metadata, ảnh…); không chứa file gốc. */
@@ -46,7 +61,21 @@ export async function processFile(blob: Blob, kind: FileKind, opts: ProcessOptio
     const notes: string[] = [];
     if (kind === 'pdf') {
       const wantThumbs = !opts.pdfThumbsDone;
-      const r = await pdfToPng(await blob.arrayBuffer(), { page: opts.pdfPage ?? 1, thumbs: wantThumbs, maxSide: opts.pdfMaxSide, onProgress: opts.onProgress });
+      // Đo độ nặng trước: bản vẽ quá nặng thì báo ngay thay vì để trình duyệt dựng hàng giờ không xong
+      opts.onProgress?.('Đang đo độ nặng bản vẽ PDF…', { done: 0, total: blob.size });
+      const w = await scanPdfWeight(blob, (done, total) => opts.onProgress?.('Đang đo độ nặng bản vẽ PDF…', { done, total }));
+      if (w.vectorBytes > PDF_VECTOR_LIMIT) {
+        throw new Error(`Bản vẽ PDF quá lớn để dựng trên trình duyệt: phần nét vẽ nặng ${mb(w.vectorBytes)} MB (tối đa khoảng ${mb(PDF_VECTOR_LIMIT)} MB). `
+          + 'Cách làm: trong AutoCAD tắt bớt các layer không cần (chữ, ký hiệu, hạ tầng…) rồi xuất lại PDF, '
+          + 'hoặc xuất bản đồ thành ảnh PNG/JPG (Plot → máy in "PublishToWeb PNG", khổ lớn) rồi tải ảnh lên.');
+      }
+      const etaSec = pdfEtaSec(w.vectorBytes);
+      const info: StageInfo = { etaSec, limitSec: pdfLimitSec(etaSec) };
+      opts.onProgress?.(`Đang dựng trang ${opts.pdfPage ?? 1} của file PDF (nét vẽ ${mb(w.vectorBytes)} MB)…`, info);
+      const r = await pdfToPng(await blob.arrayBuffer(), {
+        page: opts.pdfPage ?? 1, thumbs: wantThumbs, maxSide: opts.pdfMaxSide,
+        onProgress: (m) => opts.onProgress?.(/^Đang dựng trang/.test(m) ? `Đang dựng trang ${opts.pdfPage ?? 1} của file PDF (nét vẽ ${mb(w.vectorBytes)} MB)…` : m, info),
+      });
       raster = r.png;
       form.set('rendered', r.png, 'rendered.png');
       r.thumbs.forEach((t, i) => form.set(`page-${i + 1}`, t, `${i + 1}.jpg`));
@@ -99,10 +128,16 @@ async function runInWorker(blob: Blob, kind: FileKind, opts: ProcessOptions): Pr
   const w = new Worker(new URL('./process.worker.ts', import.meta.url), { type: 'module' });
   try {
     const entries = await new Promise<[string, FormDataEntryValue][]>((ok, fail) => {
-      w.onmessage = (e: MessageEvent<{ type?: string; m?: string; entries?: [string, FormDataEntryValue][] }>) => {
-        if (e.data.type === 'progress') onProgress?.(e.data.m ?? '');
+      let timer = 0;
+      w.onmessage = (e: MessageEvent<{ type?: string; m?: string; info?: StageInfo; entries?: [string, FormDataEntryValue][] }>) => {
+        if (e.data.type === 'progress') {
+          onProgress?.(e.data.m ?? '', e.data.info);
+          // Đặt giờ tối đa cho bước dựng: luồng pdf.js hết bộ nhớ thì chết lặng lẽ, không có tin nhắn nào nữa
+          const lim = e.data.info?.limitSec;
+          if (lim && !timer) timer = self.setTimeout(() => fail(Object.assign(new Error(`quá ${Math.round(lim / 60)} phút chưa dựng xong`), { timeout: true })), lim * 1000);
+        } else if (e.data.type === 'done') { clearTimeout(timer); ok(e.data.entries ?? []); }
         else if (e.data.type === 'done') ok(e.data.entries ?? []);
-        else if (e.data.type === 'error') fail(new Error(e.data.m || 'Lỗi xử lý bản vẽ'));
+        else if (e.data.type === 'error') { clearTimeout(timer); fail(new Error(e.data.m || 'Lỗi xử lý bản vẽ')); }
         // Tin nhắn khác: pdf.js trong worker có thể dùng chung kênh – bỏ qua
       };
       w.onerror = (e) => fail(new Error(e.message || 'Không chạy được luồng xử lý bản vẽ'));
@@ -116,6 +151,13 @@ async function runInWorker(blob: Blob, kind: FileKind, opts: ProcessOptions): Pr
     return form;
   } catch (e) {
     const out = new FormData();
+    if ((e as { timeout?: boolean }).timeout) {
+      // dựng lại ở độ phân giải thấp không giúp gì: phần nặng là đọc nét vẽ, không phải cỡ ảnh
+      out.set('status', 'failed');
+      out.set('error', `Trình duyệt không dựng xong bản vẽ PDF (${(e as Error).message}, thường do máy hết bộ nhớ vì bản vẽ quá nặng). `
+        + 'Hãy tắt bớt layer trong AutoCAD rồi xuất lại PDF, hoặc xuất bản đồ thành ảnh PNG/JPG rồi tải lên.');
+      return out;
+    }
     out.set('status', 'failed');
     out.set('error', `Không xử lý được bản vẽ trên trình duyệt (${(e as Error).message}). Hãy đóng bớt tab rồi thử lại.`);
     out.set('crashed', '1');

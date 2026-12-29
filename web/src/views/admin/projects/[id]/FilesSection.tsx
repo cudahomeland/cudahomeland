@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import type { GeorefJob, MapFile } from '@/shared/types';
+import type { StageInfo } from '@/processing/process';
 import { api, FILE_STATUS_LABEL, formatBytes, GEOREF_STATUS_LABEL, upload } from '@/lib/api';
 import { useCan } from '../../auth-context';
 
@@ -24,7 +25,13 @@ export default function FilesSection({ projectId }: { projectId: string }) {
   const [pagesOf, setPagesOf] = useState<string | null>(null);
   const [progress, setProgress] = useState<number | null>(null);
   /** Bước xử lý bản vẽ trên trình duyệt trước khi gửi (dựng PDF, đọc DXF…) */
-  const [stage, setStage] = useState<string | null>(null);
+  const [stage, setStageText] = useState<string | null>(null);
+  /** Thông số bước xử lý trên máy: byte đã đọc, thời gian dự kiến (kèm lúc bắt đầu bước) */
+  const [stageInfo, setStageInfo] = useState<(StageInfo & { since: number }) | null>(null);
+  const setStage = useCallback((msg: string | null, info?: StageInfo) => {
+    setStageText(msg);
+    setStageInfo((old) => (info ? { ...info, since: old && old.etaSec === info.etaSec && info.etaSec ? old.since : Date.now() } : null));
+  }, []);
   /** Đang tải: tên, cỡ file, lúc bắt đầu, byte đã gửi / tổng của bước hiện tại, tốc độ */
   const [job, setJob] = useState<{ name: string; size: number; started: number } | null>(null);
   const [bytes, setBytes] = useState<{ loaded: number; total: number } | null>(null);
@@ -159,10 +166,18 @@ export default function FilesSection({ projectId }: { projectId: string }) {
         PDF: trang có bản đồ được chuyển thành ảnh nét cao (300 dpi) rồi căn chỉnh như ảnh JPG/PNG. Hồ sơ nhiều trang: bấm <b>Chọn trang</b> để chọn trang có bản đồ.
       </p>
       {job && progress !== null && (() => {
-        // đang xử lý trên máy (chưa gửi byte nào) → không có %, chỉ có đồng hồ chạy
+        // đang gửi: % theo byte đã gửi; đang đọc file: % theo byte đã đọc;
+        // đang dựng bản vẽ: % ước tính theo thời gian dự kiến (không vượt 95% tới khi xong)
         const sending = !!bytes;
-        const pct = sending ? Math.round((bytes.loaded / bytes.total) * 100) : null;
+        const reading = !sending && stageInfo?.total ? stageInfo : null;
+        const ran = stageInfo ? (Date.now() - stageInfo.since) / 1000 : 0;
+        const eta = !sending && stageInfo?.etaSec ? stageInfo.etaSec : null;
+        const pct = sending ? Math.round((bytes.loaded / bytes.total) * 100)
+          : reading ? Math.round(((reading.done ?? 0) / reading.total!) * 100)
+          : eta ? Math.min(95, Math.round((ran / eta) * 100)) : null;
         const left = sending && speed && speed > 1000 ? (bytes.total - bytes.loaded) / speed : null;
+        /** bước dựng: còn bao lâu theo dự kiến (âm = đã lâu hơn dự kiến) */
+        const renderLeft = eta != null ? eta - ran : null;
         return (
           <div className="upload-panel busy drawing-upload" role="status" aria-live="polite">
             <div className="upload-head">
@@ -174,7 +189,11 @@ export default function FilesSection({ projectId }: { projectId: string }) {
               <span>{job.name} · {formatBytes(job.size)}</span>
               {sending && <span>Đã gửi {formatBytes(bytes.loaded)} / {formatBytes(bytes.total)}</span>}
               {sending && speed != null && <span>{formatBytes(speed)}/s</span>}
+              {reading && <span>Đã đọc {formatBytes(reading.done ?? 0)} / {formatBytes(reading.total!)}</span>}
+              {eta != null && <span>Dự kiến dựng xong trong khoảng {fmtClock(eta)}</span>}
               {left != null && <span>còn khoảng {fmtClock(left)}</span>}
+              {renderLeft != null && (renderLeft > 0 ? <span>còn khoảng {fmtClock(renderLeft)}</span>
+                : <span>lâu hơn dự kiến – tự dừng nếu quá {fmtClock(stageInfo?.limitSec ?? 600)}</span>)}
               <span>Đã chạy {fmtClock((Date.now() - job.started) / 1000)}</span>
             </div>
             <p className="muted small" style={{ margin: '6px 0 0' }}>

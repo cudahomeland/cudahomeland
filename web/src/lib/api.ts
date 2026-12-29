@@ -53,7 +53,8 @@ const blobBytes = (f: FormData) => [...f.values()].reduce((n, v) => n + (v insta
 /** Tiến độ gửi: phần trăm + số byte đã gửi / tổng byte của yêu cầu (khi trình duyệt biết). */
 export type ProgressFn = (pct: number, loaded?: number, total?: number) => void;
 
-export async function upload<T>(path: string, form: FormData, onProgress?: ProgressFn, onStatus?: (msg: string | null) => void): Promise<T> {
+export async function upload<T>(path: string, form: FormData, onProgress?: ProgressFn,
+  onStatus?: (msg: string | null, info?: import('@/processing/process').StageInfo) => void): Promise<T> {
   const file = form.get('file');
   const doc = DOCUMENT_UPLOAD.exec(path);
   if (doc && file instanceof File && file.size > SPLIT_UPLOAD_BYTES) {
@@ -78,6 +79,9 @@ export async function upload<T>(path: string, form: FormData, onProgress?: Progr
       try {
         onProgress?.(0);
         const out = await processFileOffThread(file, kind, { onProgress: onStatus }).finally(() => onStatus?.(null));
+        // PDF quá nặng / dựng quá giờ: báo ngay, không gửi file gốc (có thể vài trăm MB) lên chỉ để nhận trạng thái lỗi
+        const err = String(out.get('error') ?? '');
+        if (kind === 'pdf' && /quá lớn để dựng|không dựng xong bản vẽ PDF/.test(err)) throw new ApiError(400, err);
         if (file.size + blobBytes(out) > SPLIT_UPLOAD_BYTES) {
           // 1) File gốc gửi từng phần (máy chủ để "chờ xử lý") → 2) giữ quyền xử lý để tab nền không xử lý lại → 3) gửi kết quả
           onStatus?.('Đang tính mã kiểm tra file…');
