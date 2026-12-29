@@ -417,7 +417,8 @@ export class HighriseLayer implements CustomLayerInterface {
         if (v.w <= 0) { out.length = 0; break; }
         out.push(`${(((v.x / v.w + 1) / 2) * w).toFixed(1)},${(((1 - v.y / v.w) / 2) * h).toFixed(1)}`);
       }
-      ring.el.setAttribute('points', out.join(' '));
+      // cả viền sáng lẫn lớp viền tối bên dưới (cùng svg)
+      for (const el of ring.el.ownerSVGElement?.querySelectorAll('polygon') ?? [ring.el]) el.setAttribute('points', out.join(' '));
     }
     for (const lb of all) {
       const [x, y] = this.local.toM(lb.lngLat);

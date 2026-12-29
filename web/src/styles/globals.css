@@ -1426,11 +1426,11 @@ a.ct-item:hover { border-color: var(--accent); transform: translateY(-1px); tran
 .hr-pin-box { z-index: 3; }
 .hr-pin { position: absolute; left: 0; top: 0; pointer-events: none; will-change: transform; }
 .hr-pin[hidden], .hr-pin.ring { display: none; }
-.hr-pin i { display: block; width: 14px; height: 14px; margin-bottom: -7px; border-radius: 50%; background: #00d4ff; box-shadow: 0 0 0 2px #0f172a; animation: hr-pin-pulse 1.4s ease-out infinite; }
-@keyframes hr-pin-pulse { 0% { box-shadow: 0 0 0 2px #0f172a, 0 0 0 0 rgb(0 212 255 / .8); } 100% { box-shadow: 0 0 0 2px #0f172a, 0 0 0 16px rgb(0 212 255 / 0); } }
+.hr-pin i { display: block; width: 14px; height: 14px; margin-bottom: -7px; border-radius: 50%; background: #ffd400; box-shadow: 0 0 0 2px #0f172a; animation: hr-pin-pulse 1.4s ease-out infinite; }
+@keyframes hr-pin-pulse { 0% { box-shadow: 0 0 0 2px #0f172a, 0 0 0 0 rgb(255 212 0 / .8); } 100% { box-shadow: 0 0 0 2px #0f172a, 0 0 0 16px rgb(255 212 0 / 0); } }
 .hr-plan .hr-plan-fig { display: block; position: relative; margin: 0 auto; max-width: 100%; }
 .hr-plan .hr-plan-fig img { width: 100%; height: 100%; max-height: none; object-fit: fill; }
-.hr-plan .hr-plan-mark { position: absolute; width: 12px; height: 12px; margin: -6px 0 0 -6px; border-radius: 50%; background: #00d4ff; box-shadow: 0 0 0 2px #0f172a; animation: hr-pin-pulse 1.4s ease-out infinite; }
+.hr-plan .hr-plan-mark { position: absolute; width: 12px; height: 12px; margin: -6px 0 0 -6px; border-radius: 50%; background: #ffd400; box-shadow: 0 0 0 2px #0f172a; animation: hr-pin-pulse 1.4s ease-out infinite; }
 .hr-plan.big .hr-plan-fig { width: 100% !important; }
 .hr-axpt-img { touch-action: none; }
 .hr-axpt-svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
@@ -1440,15 +1440,13 @@ a.ct-item:hover { border-color: var(--accent); transform: translateY(-1px); tran
 .hr-axpt-svg polyline.draft { fill: none; }
 .hr-axpt-vx { position: absolute; width: 10px; height: 10px; margin: -5px 0 0 -5px; border-radius: 50%; background: #dc2626; box-shadow: 0 0 0 2px #fff; pointer-events: none; }
 .hr-axpt-vx.first { width: 18px; height: 18px; margin: -9px 0 0 -9px; background: #fff; border: 3px solid #dc2626; }
-/* Cao tầng: ranh căn đang xem */
+/* Cao tầng: ranh căn đang xem – viền vàng mảnh trên lớp viền tối (nổi trên mọi màu mặt bằng), nhấp nháy */
 .hr-pin-ring { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
-.hr-pin-ring polygon { fill: rgb(0 212 255 / .12); stroke: #00e5ff; stroke-width: 1.75; stroke-linejoin: round; filter: drop-shadow(0 0 2px rgb(0 0 0 / .85)) drop-shadow(0 0 4px rgb(0 229 255 / .9)); animation: hr-ring-blink 1.1s ease-in-out infinite; }
-@keyframes hr-ring-blink { 0%, 100% { stroke-opacity: 1; fill: rgb(0 212 255 / .22); } 50% { stroke-opacity: .25; fill: rgb(0 212 255 / .04); } }
+.hr-pin-ring polygon { fill: none; stroke: #ffd400; stroke-width: 1.75; stroke-linejoin: round; animation: hr-ring-blink 1s ease-in-out infinite; }
+.hr-pin-ring polygon.case { stroke: #111827; stroke-width: 4; stroke-opacity: .75; fill: rgb(255 212 0 / .18); animation: hr-ring-fill 1s ease-in-out infinite; }
+@keyframes hr-ring-blink { 0%, 100% { stroke: #ffd400; } 50% { stroke: #ffffff; } }
+@keyframes hr-ring-fill { 0%, 100% { fill: rgb(255 212 0 / .3); } 50% { fill: rgb(255 212 0 / .05); } }
+.hr-plan .hr-plan-fig { padding: 0; background: none; border-radius: 0; left: auto; bottom: auto; color: inherit; font-size: inherit; }
 .hr-plan .hr-plan-ring { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-.hr-plan .hr-plan-ring polygon { fill: rgb(0 212 255 / .15); stroke: #00b8e6; stroke-width: 1.25; vector-effect: non-scaling-stroke; animation: hr-ring-blink 1.1s ease-in-out infinite; }
-.hr-axpt-zoom { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.hr-axpt-zoom .mono { min-width: 46px; text-align: center; font-size: 13px; }
-.hr-axpt-zoom .btn { min-width: 32px; }
-.hr-axpt-img { max-width: none; }
-.hr-axpt-svg polygon, .hr-axpt-svg polygon.on { stroke-width: 1.5; }
-.hr-axpt-pin { min-width: 22px; height: 22px; line-height: 22px; font-size: 11px; opacity: .85; }
+.hr-plan .hr-plan-ring polygon { fill: none; stroke: #ffd400; stroke-width: 1.25; vector-effect: non-scaling-stroke; animation: hr-ring-blink 1s ease-in-out infinite; }
+.hr-plan .hr-plan-ring polygon.case { stroke: #111827; stroke-width: 3; stroke-opacity: .75; fill: rgb(255 212 0 / .18); animation: hr-ring-fill 1s ease-in-out infinite; }

@@ -472,7 +472,7 @@ function HighriseMap({ buildings, sel, hideLabels, pin, frame, floor, plan, base
       {/* đang xem một căn: ẩn nhãn tòa (tên + "Còn N căn") cho khỏi che mô hình */}
       <div ref={labelsRef} className="hr-labels" hidden={hideLabels} />
       <div className="hr-labels hr-pin-box">
-        <svg className="hr-pin-ring" style={pin?.ring ? undefined : { display: 'none' }} aria-hidden><polygon ref={ringRef} /></svg>
+        <svg className="hr-pin-ring" style={pin?.ring ? undefined : { display: 'none' }} aria-hidden><polygon className="case" /><polygon ref={ringRef} /></svg>
         <div ref={pinRef} className={`hr-pin${pin?.ring ? ' ring' : ''}`} hidden={!pin} aria-label={pin ? `Vị trí căn ${pin.label}` : undefined}><i /></div>
       </div>
       <div ref={tipRef} className="hr-floor-tip" hidden />
@@ -568,7 +568,7 @@ function FloorPanel({ d, floor, setFloor, unitId, setUnit, typeFilter, setTypeFi
           <span className="hr-plan-fig" style={plan.width && plan.height ? { aspectRatio: `${plan.width} / ${plan.height}`, width: `min(100%, ${Math.round((260 * plan.width) / plan.height)}px)` } : undefined}>
             <img {...sharp(plan)} alt={plan.title ?? `Mặt bằng tầng ${floor}`} loading="lazy" />
             {mark && cur && mark.ring && (
-              <svg className="hr-plan-ring" viewBox="0 0 1 1" preserveAspectRatio="none" aria-label={`Vị trí căn ${cur.code}`}><polygon points={mark.ring.map((p) => p.join(',')).join(' ')} /></svg>
+              <svg className="hr-plan-ring" viewBox="0 0 1 1" preserveAspectRatio="none" aria-label={`Vị trí căn ${cur.code}`}><polygon className="case" points={mark.ring.map((p) => p.join(',')).join(' ')} /><polygon points={mark.ring.map((p) => p.join(',')).join(' ')} /></svg>
             )}
             {mark && cur && !mark.ring && <i className="hr-plan-mark" style={{ left: `${mark.c[0] * 100}%`, top: `${mark.c[1] * 100}%` }} title={`Vị trí căn ${cur.code}`} />}
           </span>

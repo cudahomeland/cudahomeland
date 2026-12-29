@@ -102,17 +102,21 @@ test('chấm vị trí trục căn trong quản trị → trang Cao tầng ghim 
   await expect(pin).toBeHidden();
   await expect(pin).toHaveText('');
   await expect(pin).toHaveAttribute('aria-label', 'Vị trí căn 1511');
-  const ring3d = p.locator('.hr-pin-ring polygon');
+  const ring3d = p.locator('.hr-pin-ring polygon:not(.case)');
   await expect.poll(async () => ((await ring3d.getAttribute('points')) ?? '').trim().split(/\s+/).filter(Boolean).length).toBe(4);
   // ranh trên ảnh mặt bằng bên trái, không nhãn
-  await expect(p.locator('.hr-floor .hr-plan-ring polygon')).toHaveAttribute('points', /^0\.675,0\.58/);
+  await expect(p.locator('.hr-floor .hr-plan-ring polygon:not(.case)')).toHaveAttribute('points', /^0\.675,0\.58/);
   await expect(p.locator('.hr-floor .hr-plan-ring')).toHaveAttribute('aria-label', /1511/);
   const mark = p.locator('.hr-floor .hr-plan-mark');
   await expect(mark).toHaveCount(0);
-  expect(await p.locator('.hr-pin-ring polygon').evaluate((e) => getComputedStyle(e).stroke)).toBe('rgb(0, 229, 255)');
+  // viền 2 lớp (lớp tối + vàng) cùng toạ độ
+  await expect(p.locator('.hr-pin-ring polygon.case')).toHaveAttribute('points', (await p.locator('.hr-pin-ring polygon:not(.case)').getAttribute('points'))!);
+  // ảnh mặt bằng phủ khít khung chứa lớp viền (không bị thụt lề làm lệch viền)
+  const [fr, ir] = await p.locator('.hr-floor .hr-plan-fig').evaluate((e) => [e.getBoundingClientRect().toJSON(), e.querySelector('img')!.getBoundingClientRect().toJSON()]);
+  for (const k of ['x', 'y', 'width', 'height'] as const) expect(Math.abs(fr[k] - ir[k])).toBeLessThan(0.6);
   // ghim 3D nằm trong khung bản đồ, ở nửa bên phải của tòa (trục 11 phía đông, ảnh không xoay)
   await p.waitForTimeout(2500);
-  const pb = (await p.locator(".hr-pin-ring polygon").boundingBox())!;
+  const pb = (await p.locator('.hr-pin-ring polygon:not(.case)').boundingBox())!;
   const mapBox = (await p.locator('.maplibregl-canvas').boundingBox())!;
   expect(pb.x).toBeGreaterThan(mapBox.x);
   expect(pb.x + pb.width).toBeLessThan(mapBox.x + mapBox.width);
