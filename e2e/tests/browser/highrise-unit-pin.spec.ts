@@ -56,10 +56,21 @@ test('chấm vị trí trục căn trong quản trị → trang Cao tầng ghim 
   const p0 = at(10, 10); await page.mouse.click(p0.x, p0.y); // bấm lại góc đầu → khép ranh
   await expect(dlg.getByRole('button', { name: '02', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await dlg.getByRole('button', { name: '11', exact: true }).click();
-  const s0 = at(810, 350), s1 = at(990, 600 - 10);
+  // phóng to bằng lăn chuột tại căn 11 (điểm dưới con trỏ giữ nguyên chỗ) rồi mới kéo ranh
+  const c11 = at(900, 470);
+  await page.mouse.move(c11.x, c11.y);
+  await page.mouse.wheel(0, -100); await expect(dlg).toContainText('120%');
+  await page.mouse.wheel(0, -100); await expect(dlg).toContainText('144%');
+  const zb = (await img.boundingBox())!;
+  expect(zb.width).toBeCloseTo(box.width * 1.44, -1);
+  const zat = (x: number, y: number) => ({ x: zb.x + zb.width * (x / 1200), y: zb.y + zb.height * (y / 600) });
+  expect(Math.abs(zat(900, 470).x - c11.x)).toBeLessThan(3);
+  const s0 = zat(810, 350), s1 = zat(990, 600 - 10);
   await page.mouse.move(s0.x, s0.y); await page.mouse.down(); await page.mouse.move((s0.x + s1.x) / 2, (s0.y + s1.y) / 2, { steps: 4 }); await page.mouse.move(s1.x, s1.y, { steps: 4 }); await page.mouse.up();
   await expect(dlg.locator('.hr-axpt-svg polygon')).toHaveCount(2);
   await expect(dlg).toContainText('Đã vẽ 2/12 căn');
+  await dlg.getByRole('button', { name: 'Vừa khung' }).click();
+  await expect(dlg).toContainText('100%');
   await page.screenshot({ path: 'test-results/axis-points-admin.png' });
   await dlg.getByRole('button', { name: 'Lưu ranh căn' }).click();
   await expect(page.getByText('Đã lưu ranh 2 căn.')).toBeVisible();
@@ -85,22 +96,23 @@ test('chấm vị trí trục căn trong quản trị → trang Cao tầng ghim 
   await expect(p.locator('.hr-unit-panel').getByRole('heading', { name: / 1511/ })).toBeVisible();
   // nhãn tòa ẩn khi đang xem căn
   await expect(p.locator('.hr-labels').first()).toBeHidden();
-  // ranh căn trên mô hình 3D: viền 4 góc + nhãn 1511, không có chấm đỏ
+  // ranh căn trên mô hình 3D: chỉ viền 4 góc – không nhãn, không vạch nối, không chấm
   const pin = p.locator('.hr-pin');
-  await expect(pin).toBeVisible();
-  await expect(pin).toHaveText('1511');
   await expect(pin).toHaveClass(/ring/);
+  await expect(pin).toBeHidden();
+  await expect(pin).toHaveText('');
   await expect(pin).toHaveAttribute('aria-label', 'Vị trí căn 1511');
   const ring3d = p.locator('.hr-pin-ring polygon');
   await expect.poll(async () => ((await ring3d.getAttribute('points')) ?? '').trim().split(/\s+/).filter(Boolean).length).toBe(4);
-  // ranh trên ảnh mặt bằng bên trái + nhãn ở tâm căn trục 11 (75%)
+  // ranh trên ảnh mặt bằng bên trái, không nhãn
   await expect(p.locator('.hr-floor .hr-plan-ring polygon')).toHaveAttribute('points', /^0\.675,0\.58/);
+  await expect(p.locator('.hr-floor .hr-plan-ring')).toHaveAttribute('aria-label', /1511/);
   const mark = p.locator('.hr-floor .hr-plan-mark');
-  await expect(mark).toHaveText('1511');
-  expect(parseFloat(await mark.evaluate((e) => (e as HTMLElement).style.left))).toBeCloseTo(75, 0);
+  await expect(mark).toHaveCount(0);
+  expect(await p.locator('.hr-pin-ring polygon').evaluate((e) => getComputedStyle(e).stroke)).toBe('rgb(0, 229, 255)');
   // ghim 3D nằm trong khung bản đồ, ở nửa bên phải của tòa (trục 11 phía đông, ảnh không xoay)
   await p.waitForTimeout(2500);
-  const pb = (await pin.boundingBox())!;
+  const pb = (await p.locator(".hr-pin-ring polygon").boundingBox())!;
   const mapBox = (await p.locator('.maplibregl-canvas').boundingBox())!;
   expect(pb.x).toBeGreaterThan(mapBox.x);
   expect(pb.x + pb.width).toBeLessThan(mapBox.x + mapBox.width);
@@ -108,8 +120,9 @@ test('chấm vị trí trục căn trong quản trị → trang Cao tầng ghim 
   // trục 05 chỉ có một điểm (kiểu cũ) → ghim chấm đỏ, không có ranh
   await p.locator('.hr-unit', { hasText: ` ${code} 1505` }).click();
   await expect(p.locator('.hr-unit-panel').getByRole('heading', { name: / 1505/ })).toBeVisible();
-  await expect(pin).toHaveText('1505');
+  await expect(pin).toBeVisible();
   await expect(pin).not.toHaveClass(/ring/);
+  await expect(mark).toHaveCount(1);
   await expect(p.locator('.hr-pin-ring')).toBeHidden();
   // căn chưa vẽ ranh (1507) → không có ghim, nhãn tòa vẫn ẩn
   await p.locator('.hr-unit', { hasText: ` ${code} 1507` }).click();

@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
-import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import maplibregl, { type GeoJSONSource, type Map as MlMap } from 'maplibre-gl';
 import { axisShape, type AxisMark } from '@/shared/types';
 import type { GeoJsonGeometry, HighriseBuilding, HighriseBuildingDetail, HighriseImage, HighriseUnit, ImagePlacement, SaleStatus } from '@/shared/types';
@@ -813,6 +813,38 @@ function AxisPointsDialog({ i, axes: initAxes, onClose, run }: { i: HighriseImag
   const [extra, setExtra] = useState('');
   const [saving, setSaving] = useState(false);
   const boxRef = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  // Phóng to / thu nhỏ ảnh để vẽ chính xác: lăn chuột (giữ điểm dưới con trỏ), nút +/−; kéo chuột phải / giữa để di chuyển ảnh
+  const [zoom, setZoomRaw] = useState(1);
+  const anchor = useRef<{ fx: number; fy: number; cx: number; cy: number } | null>(null);
+  const pan = useRef<{ x: number; y: number; sl: number; st: number } | null>(null);
+  const setZoom = (z: number, at?: { clientX: number; clientY: number }) => {
+    const sc = scrollRef.current, box = boxRef.current;
+    const nz = Math.min(8, Math.max(1, Math.round(z * 100) / 100));
+    if (sc && box) {
+      const r = sc.getBoundingClientRect();
+      const cx = at ? at.clientX - r.left : sc.clientWidth / 2, cy = at ? at.clientY - r.top : sc.clientHeight / 2;
+      anchor.current = { fx: (sc.scrollLeft + cx) / box.offsetWidth, fy: (sc.scrollTop + cy) / box.offsetHeight, cx, cy };
+    }
+    setZoomRaw(nz);
+  };
+  useLayoutEffect(() => {
+    const sc = scrollRef.current, box = boxRef.current, a = anchor.current;
+    if (!sc || !box || !a) return;
+    sc.scrollLeft = a.fx * box.offsetWidth - a.cx;
+    sc.scrollTop = a.fy * box.offsetHeight - a.cy;
+    anchor.current = null;
+  }, [zoom]);
+  const zoomRef = useRef(zoom);
+  zoomRef.current = zoom;
+  useEffect(() => {
+    const sc = scrollRef.current;
+    if (!sc) return;
+    const wheel = (e: WheelEvent) => { e.preventDefault(); setZoom(zoomRef.current * (e.deltaY < 0 ? 1.2 : 1 / 1.2), e); };
+    sc.addEventListener('wheel', wheel, { passive: false });
+    return () => sc.removeEventListener('wheel', wheel);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const dirty = JSON.stringify(pts) !== JSON.stringify(i.axisPoints ?? {});
   const setCur = (a: string | null) => { setCurRaw(a); setDraft([]); };
   const close = () => { if (!dirty || confirm('Bỏ các ranh căn chưa lưu?')) onClose(); };
@@ -829,17 +861,30 @@ function AxisPointsDialog({ i, axes: initAxes, onClose, run }: { i: HighriseImag
     setCur([...axes.slice(k + 1), ...axes.slice(0, k)].find((a) => !next[a]) ?? cur);
   };
   const onDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button === 1 || e.button === 2) {
+      const sc = scrollRef.current!;
+      e.preventDefault();
+      e.currentTarget.setPointerCapture(e.pointerId);
+      pan.current = { x: e.clientX, y: e.clientY, sl: sc.scrollLeft, st: sc.scrollTop };
+      return;
+    }
     if (!cur || e.button !== 0) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     const p = frac(e);
     setDrag({ a: p, b: p, px: [e.clientX, e.clientY], moved: false });
   };
   const onMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (pan.current) {
+      const sc = scrollRef.current!, p = pan.current;
+      sc.scrollLeft = p.sl - (e.clientX - p.x); sc.scrollTop = p.st - (e.clientY - p.y);
+      return;
+    }
     if (!drag) return;
     const moved = drag.moved || Math.hypot(e.clientX - drag.px[0], e.clientY - drag.px[1]) > 6;
     setDrag({ ...drag, b: frac(e), moved });
   };
   const onUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (pan.current) { pan.current = null; return; }
     if (!drag) return;
     const d = drag; setDrag(null);
     if (d.moved && !draft.length) {
@@ -884,8 +929,15 @@ function AxisPointsDialog({ i, axes: initAxes, onClose, run }: { i: HighriseImag
             <button type="button" className="btn small" onClick={addAxis} disabled={!extra.trim()}>Thêm</button>
           </span>
         </div>
-        <div className="hr-axpt-scroll">
-          <div ref={boxRef} className={`hr-axpt-img${cur ? ' picking' : ''}`} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} data-testid="axis-plan">
+        <div className="hr-axpt-zoom" role="group" aria-label="Phóng to thu nhỏ">
+          <button type="button" className="btn small" onClick={() => setZoom(zoom / 1.5)} disabled={zoom <= 1} aria-label="Thu nhỏ">−</button>
+          <span className="mono" aria-live="polite">{Math.round(zoom * 100)}%</span>
+          <button type="button" className="btn small" onClick={() => setZoom(zoom * 1.5)} disabled={zoom >= 8} aria-label="Phóng to">+</button>
+          <button type="button" className="btn small" onClick={() => setZoom(1)} disabled={zoom === 1}>Vừa khung</button>
+          <span className="muted small">Lăn chuột để phóng to / thu nhỏ tại chỗ con trỏ · giữ chuột phải (hoặc nút giữa) và kéo để di chuyển ảnh</span>
+        </div>
+        <div ref={scrollRef} className="hr-axpt-scroll" onContextMenu={(e) => e.preventDefault()}>
+          <div ref={boxRef} className={`hr-axpt-img${cur ? ' picking' : ''}`} style={{ width: `${zoom * 100}%` }} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} data-testid="axis-plan">
             <img src={i.url} alt={i.title ?? 'Mặt bằng'} draggable={false} />
             <svg className="hr-axpt-svg" viewBox="0 0 1 1" preserveAspectRatio="none" aria-hidden>
               {Object.entries(pts).map(([a, m]) => { const s = axisShape(m); return s.ring && <polygon key={a} className={a === cur ? 'on' : ''} points={poly(s.ring)} />; })}
