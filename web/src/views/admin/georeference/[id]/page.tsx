@@ -417,7 +417,9 @@ export default function GeorefEditorPage() {
                         onChange={(e) => commit(points.map((q) => (q.id === p.id ? { ...q, enabled: e.target.checked } : q)))} /></td>
                       <td><b>{p.id}</b></td>
                       <td className="mono">{p.src[0].toFixed(kind === 'image' ? 1 : 3)}, {p.src[1].toFixed(kind === 'image' ? 1 : 3)}</td>
-                      <td className="mono">{p.dst[0].toFixed(7)}, {p.dst[1].toFixed(7)}</td>
+                      <td className="mono">{editable
+                        ? <CoordInput id={p.id} value={p.dst} onChange={(dst) => commit(points.map((q) => (q.id === p.id ? { ...q, dst } : q)))} />
+                        : <>{p.dst[0].toFixed(7)}, {p.dst[1].toFixed(7)}</>}</td>
                       <td className="mono">{r ? `${r.dx.toFixed(2)} / ${r.dy.toFixed(2)}` : '—'}</td>
                       <td className="mono">{r ? `${r.m.toFixed(2)} m` : p.enabled ? '—' : 'tắt'}{outliers.has(p.id) && ' ⚠'}</td>
                       <td>{editable && <button className="link" onClick={(e) => { e.stopPropagation(); commit(points.filter((q) => q.id !== p.id)); }}>Xoá</button>}</td>
@@ -466,5 +468,65 @@ export default function GeorefEditorPage() {
         </section>
       </div>
     </div>
+  );
+}
+
+/**
+ * Đọc toạ độ gõ tay → [kinh độ, vĩ độ]. Nhận:
+ *  - "105.8573488, 20.8893535" (kinh, vĩ – như bảng) hoặc "20.8893535, 105.8573488" (vĩ, kinh – như Google Maps):
+ *    số nào lớn hơn 90 là kinh độ (Việt Nam: kinh ~102–110, vĩ ~8–24);
+ *  - độ phút giây có chữ hướng: 20°53'21.7"N 105°51'26.5"E (Google Maps), chữ N/S/E/W quyết định đâu là vĩ/kinh;
+ *  - dấu phẩy thập phân kiểu Việt Nam khi hai số cách nhau bằng dấu chấm phẩy/khoảng trắng: "105,857; 20,889".
+ */
+export function parseLngLat(text: string): [number, number] | null {
+  const t = text.trim().replace(/[′’']/g, "'").replace(/[″”"]/g, '"').replace(/º/g, '°');
+  // độ phút giây kèm hướng
+  const dms = [...t.matchAll(/(-?\d+(?:[.,]\d+)?)\s*°\s*(?:(\d+(?:[.,]\d+)?)\s*'\s*)?(?:(\d+(?:[.,]\d+)?)\s*"\s*)?([NSEWnsewBĐTbđt])?/g)];
+  if (dms.length === 2) {
+    let lng: number | null = null, lat: number | null = null;
+    for (const m of dms) {
+      const n = (x?: string) => (x ? Number(x.replace(',', '.')) : 0);
+      let v = Math.abs(n(m[1])) + n(m[2]) / 60 + n(m[3]) / 3600;
+      const h = (m[4] ?? '').toUpperCase();
+      if (m[1].startsWith('-') || h === 'S' || h === 'W' || h === 'T') v = -v;
+      if (h === 'N' || h === 'S' || h === 'B') lat = v; else if (h === 'E' || h === 'W' || h === 'Đ' || h === 'T') lng = v;
+      else if (lat == null) lat = v; else lng = v;
+    }
+    return lng != null && lat != null ? check(lng, lat) : null;
+  }
+  // hai số thập phân
+  let parts = t.split(/\s*[;\s]\s*|\s*,\s+/).filter(Boolean);
+  if (parts.length !== 2) parts = t.split(/\s*,\s*/).filter(Boolean);
+  if (parts.length !== 2) return null;
+  const [a, b] = parts.map((x) => Number(x.replace(/,/g, '.')));
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return null;
+  // vĩ độ không vượt 90 → số nào lớn hơn 90 là kinh độ; mặc định thứ tự kinh, vĩ như bảng
+  return Math.abs(a) <= 90 && Math.abs(b) > 90 ? check(b, a) : check(a, b);
+}
+function check(lng: number, lat: number): [number, number] | null {
+  return Math.abs(lng) <= 180 && Math.abs(lat) <= 90 ? [lng, lat] : null;
+}
+
+/** Ô gõ toạ độ bản đồ của một điểm khống chế: Enter / rời ô để lưu, Esc để huỷ. */
+function CoordInput({ id, value, onChange }: { id: string; value: [number, number]; onChange: (v: [number, number]) => void }) {
+  const shown = `${value[0].toFixed(7)}, ${value[1].toFixed(7)}`;
+  const [text, setText] = useState(shown);
+  const [bad, setBad] = useState(false);
+  useEffect(() => { setText(shown); setBad(false); }, [shown]);
+  const apply = () => {
+    if (text.trim() === shown) { setBad(false); return; }
+    const v = parseLngLat(text);
+    if (!v) { setBad(true); return; }
+    setBad(false);
+    if (v[0] !== value[0] || v[1] !== value[1]) onChange(v);
+  };
+  return (
+    <span className="gcp-coord">
+      <input className={`mono${bad ? ' bad' : ''}`} value={text} aria-label={`Toạ độ bản đồ điểm ${id} (kinh độ, vĩ độ)`}
+        title="Gõ kinh độ, vĩ độ (vd 105.8573488, 20.8893535). Dán toạ độ từ Google Maps (vĩ độ, kinh độ) cũng được. Enter để lưu, Esc để huỷ."
+        onClick={(e) => e.stopPropagation()} onChange={(e) => { setText(e.target.value); setBad(false); }} onBlur={apply}
+        onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); apply(); } else if (e.key === 'Escape') { setText(shown); setBad(false); } }} />
+      {bad && <small className="gcp-coord-err" role="alert">Toạ độ không đúng – gõ “kinh độ, vĩ độ”, vd 105.8573488, 20.8893535</small>}
+    </span>
   );
 }

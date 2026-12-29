@@ -1396,3 +1396,9 @@ a.ct-item:hover { border-color: var(--accent); transform: translateY(-1px); tran
 /* Nút định vị (lib/locate.ts): ghi chú khi không lấy được vị trí */
 .locate-tip { position: absolute; z-index: 9; top: 12px; left: 50%; transform: translateX(-50%); width: min(360px, calc(100% - 24px)); background: #0f172a; color: #fff; font-size: 13px; line-height: 1.45; padding: 10px 34px 10px 12px; border-radius: 10px; box-shadow: 0 6px 20px rgba(0,0,0,.35); }
 .locate-tip button { position: absolute; top: 6px; right: 6px; border: 0; background: transparent; color: #fff; font-size: 14px; cursor: pointer; padding: 2px 6px; }
+/* Căn chỉnh: ô gõ toạ độ bản đồ của điểm khống chế */
+.gcp-coord { display: inline-flex; flex-direction: column; gap: 2px; }
+.gcp-coord input { width: 23ch; font: inherit; font-size: 13px; padding: 3px 6px; border: 1px solid var(--line, #d0d7de); border-radius: 6px; background: transparent; color: inherit; }
+.gcp-coord input:focus { outline: 2px solid var(--accent, #16a34a); outline-offset: 0; }
+.gcp-coord input.bad { border-color: #dc2626; }
+.gcp-coord-err { color: #dc2626; font-family: system-ui, sans-serif; white-space: normal; max-width: 26ch; }
