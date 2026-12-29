@@ -5,7 +5,7 @@ import maplibregl, { type GeoJSONSource, type Map as MlMap } from 'maplibre-gl';
 import { LocateControl } from '@/lib/locate';
 import { HighriseLayer, placementPoint, siteFeatures, type FloorPlan } from '@/lib/highrise3d';
 import type { HighriseBuilding, HighriseBuildingDetail, HighriseImage, HighriseUnit } from '@/shared/types';
-import { bedroomsOf, buildingSlug, floorPlansFor, highriseHref, layoutsFor, projectSlug, SALE_STATUS_LABEL, unitSlug } from '@/shared/types';
+import { axisShape, bedroomsOf, buildingSlug, floorPlansFor, highriseHref, layoutsFor, projectSlug, SALE_STATUS_LABEL, unitSlug } from '@/shared/types';
 import { baseStyle, applyBasemap, type Basemap } from '@/lib/imagery';
 import { geometryBBox } from '@/lib/property';
 import { axesOf, floorName, fmtM2, fmtUnitPrice, UNIT_STATUS_COLOR } from '@/lib/highrise';
@@ -168,7 +168,10 @@ export default function HighrisePage() {
     if (!unit || !detail || detail.id !== selId || shownFloor !== unit.floor) return null;
     const img = floorPlansFor(detail.images, unit.floor).find((i) => i.placement && i.width && i.height && i.axisPoints?.[unit.axis]);
     if (!img) return null;
-    return { label: unitSlug(unit).toUpperCase(), lngLat: placementPoint(img.placement!, img.height! / img.width!, img.axisPoints![unit.axis]), z: unit.floor * detail.floorHeight + 0.05 };
+    const k = img.height! / img.width!;
+    const s = axisShape(img.axisPoints![unit.axis]);
+    return { label: unitSlug(unit).toUpperCase(), lngLat: placementPoint(img.placement!, k, s.c), z: unit.floor * detail.floorHeight + 0.05,
+      ring: s.ring?.map((p) => placementPoint(img.placement!, k, p)) ?? null };
   }, [unit, detail, selId, shownFloor]);
   const sel = buildings.find((b) => b.id === selId) ?? null;
 
@@ -232,7 +235,8 @@ export default function HighrisePage() {
 
 // ---------------------------------------------------------------- Bản đồ 3D
 
-type UnitPin = { label: string; lngLat: [number, number]; z: number };
+/** Căn đang xem trên mặt sàn 3D: nhãn ở tâm căn; ranh căn (nếu quản trị đã vẽ) tô viền trên mặt sàn */
+type UnitPin = { label: string; lngLat: [number, number]; z: number; ring: [number, number][] | null };
 
 function HighriseMap({ buildings, sel, hideLabels, pin, frame, floor, plan, basemap, onSelect, onFloor, floorTip }: {
   buildings: HighriseBuilding[]; sel: HighriseBuilding | null; hideLabels: boolean; pin: UnitPin | null; frame: string; floor: number | null; plan: FloorPlan | null; basemap: Basemap; onSelect: (id: string) => void;
@@ -324,10 +328,11 @@ function HighriseMap({ buildings, sel, hideLabels, pin, frame, floor, plan, base
   // Khối nhà 3D, lô đất, nhãn cụm tòa (nhãn đặt trên đỉnh tòa, do lớp 3D tính vị trí mỗi khung hình)
   const fitted = useRef(false);
   const pinRef = useRef<HTMLDivElement>(null);
-  const pinKey = pin ? `${pin.label}|${pin.lngLat.join(',')}|${pin.z}` : '';
+  const ringRef = useRef<SVGPolygonElement>(null);
+  const pinKey = pin ? `${pin.label}|${pin.lngLat.join(',')}|${pin.z}|${pin.ring?.join(';') ?? ''}` : '';
   useEffect(() => {
     if (!map) return;
-    layer.current?.setPin(pin && pinRef.current ? { el: pinRef.current, lngLat: pin.lngLat, z: pin.z } : null);
+    layer.current?.setPin(pin && pinRef.current ? { el: pinRef.current, lngLat: pin.lngLat, z: pin.z, ring: pin.ring && ringRef.current ? { el: ringRef.current, pts: pin.ring } : null } : null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [map, pinKey]);
   const labelsRef = useRef<HTMLDivElement>(null);
@@ -466,7 +471,10 @@ function HighriseMap({ buildings, sel, hideLabels, pin, frame, floor, plan, base
         modeTitle="Đang xem 2D – bấm để xem khối nhà 3D" panoTitle={mode === '360' ? 'Dừng tự xoay' : 'Tự xoay 360° quanh tòa'} />
       {/* đang xem một căn: ẩn nhãn tòa (tên + "Còn N căn") cho khỏi che mô hình */}
       <div ref={labelsRef} className="hr-labels" hidden={hideLabels} />
-      <div className="hr-labels hr-pin-box"><div ref={pinRef} className="hr-pin" hidden={!pin} aria-label={pin ? `Vị trí căn ${pin.label}` : undefined}><b>{pin?.label}</b><i /></div></div>
+      <div className="hr-labels hr-pin-box">
+        <svg className="hr-pin-ring" style={pin?.ring ? undefined : { display: 'none' }} aria-hidden><polygon ref={ringRef} /></svg>
+        <div ref={pinRef} className={`hr-pin${pin?.ring ? ' ring' : ''}`} hidden={!pin} aria-label={pin ? `Vị trí căn ${pin.label}` : undefined}><b>{pin?.label}</b><i /></div>
+      </div>
       <div ref={tipRef} className="hr-floor-tip" hidden />
     </>
   );
@@ -528,7 +536,8 @@ function FloorPanel({ d, floor, setFloor, unitId, setUnit, typeFilter, setTypeFi
   const cur = unitId ? d.units.find((u) => u.id === unitId) ?? null : null;
   const curPlans = cur ? floorPlansFor(d.images, cur.floor) : [];
   const plan = (cur && (curPlans.find((i) => i.axisPoints?.[cur.axis]) ?? curPlans[0])) || floorPlansFor(d.images, all ? ov ?? 0 : floor)[0];
-  const mark = cur && plan?.axisPoints?.[cur.axis];
+  const markRaw = cur && plan?.axisPoints?.[cur.axis];
+  const mark = markRaw ? axisShape(markRaw) : null;
   const allAvail = d.units.filter((u) => u.saleStatus === 'available').length;
   // Cả tòa: ▼ xuống tầng trên cùng, ▲ lên tầng 1 (bắt đầu lọc theo tầng)
   const step = (k: number) => { const f = all ? (k > 0 ? 1 : d.floors) : floor + k; if (f >= 1 && f <= d.floors) setFloor(f); };
@@ -558,7 +567,10 @@ function FloorPanel({ d, floor, setFloor, unitId, setUnit, typeFilter, setTypeFi
         <button type="button" className="hr-plan" onClick={() => onZoom(plan)} title="Bấm để xem lớn">
           <span className="hr-plan-fig" style={plan.width && plan.height ? { aspectRatio: `${plan.width} / ${plan.height}`, width: `min(100%, ${Math.round((260 * plan.width) / plan.height)}px)` } : undefined}>
             <img {...sharp(plan)} alt={plan.title ?? `Mặt bằng tầng ${floor}`} loading="lazy" />
-            {mark && cur && <i className="hr-plan-mark" style={{ left: `${mark[0] * 100}%`, top: `${mark[1] * 100}%` }} title={`Vị trí căn ${cur.code}`}><b>{unitSlug(cur).toUpperCase()}</b></i>}
+            {mark && cur && mark.ring && (
+              <svg className="hr-plan-ring" viewBox="0 0 1 1" preserveAspectRatio="none" aria-hidden><polygon points={mark.ring.map((p) => p.join(',')).join(' ')} /></svg>
+            )}
+            {mark && cur && <i className={`hr-plan-mark${mark.ring ? ' ring' : ''}`} style={{ left: `${mark.c[0] * 100}%`, top: `${mark.c[1] * 100}%` }} title={`Vị trí căn ${cur.code}`}><b>{unitSlug(cur).toUpperCase()}</b></i>}
           </span>
           <span>🔍 {plan.title || 'Mặt bằng tầng'}</span>
         </button>

@@ -1107,7 +1107,8 @@ pub fn parse_placement(v: &Value) -> ApiResult<Option<Value>> {
     Ok(Some(json!({ "lng": r6(lng), "lat": r6(lat), "width": r2(width), "rotation": r2(rot) })))
 }
 
-/// Vị trí trục căn trên ảnh mặt bằng: {"01": [x, y]} với x, y trong 0..1. `null` / {} = bỏ hết.
+/// Vị trí trục căn trên ảnh mặt bằng, x, y trong 0..1: một điểm {"01": [x, y]} hoặc ranh căn {"01": [[x, y], [x, y], [x, y], …]}
+/// (3–60 đỉnh). `null` / {} = bỏ hết.
 pub fn parse_axis_points(v: &Value) -> ApiResult<Option<Value>> {
     if v.is_null() {
         return Ok(None);
@@ -1125,11 +1126,24 @@ pub fn parse_axis_points(v: &Value) -> ApiResult<Option<Value>> {
         if axis.is_empty() || axis.chars().count() > 10 {
             return Err(ApiError::BadRequest(format!("Trục căn \"{k}\" không hợp lệ")));
         }
-        let xy: Vec<f64> = p.as_array().map(|a| a.iter().filter_map(Value::as_f64).collect()).unwrap_or_default();
-        if xy.len() != 2 || xy.iter().any(|x| !x.is_finite() || !(0.0..=1.0).contains(x)) {
-            return Err(ApiError::BadRequest(format!("Vị trí trục {axis} phải là [x, y] trong khoảng 0..1")));
-        }
-        out.insert(axis, json!([r4(xy[0]), r4(xy[1])]));
+        let pair = |p: &Value| -> Option<[f64; 2]> {
+            let a = p.as_array()?;
+            let xy: Vec<f64> = a.iter().filter_map(Value::as_f64).collect();
+            (a.len() == 2 && xy.len() == 2 && xy.iter().all(|x| x.is_finite() && (0.0..=1.0).contains(x))).then(|| [r4(xy[0]), r4(xy[1])])
+        };
+        let err = || ApiError::BadRequest(format!("Vị trí trục {axis} phải là [x, y] hoặc ranh 3–60 đỉnh [[x, y], …] trong khoảng 0..1"));
+        let ring = p.as_array().filter(|a| a.first().is_some_and(Value::is_array));
+        let v = match ring {
+            Some(a) => {
+                let pts: Vec<[f64; 2]> = a.iter().map(pair).collect::<Option<_>>().ok_or_else(err)?;
+                if !(3..=60).contains(&pts.len()) {
+                    return Err(err());
+                }
+                json!(pts)
+            }
+            None => json!(pair(p).ok_or_else(err)?),
+        };
+        out.insert(axis, v);
     }
     Ok(if out.is_empty() { None } else { Some(Value::Object(out)) })
 }
@@ -1165,6 +1179,10 @@ mod tests {
         assert!(parse_axis_points(&json!({"01": [1.2, 0.5]})).is_err());
         assert!(parse_axis_points(&json!({"01": [0.2]})).is_err());
         assert!(parse_axis_points(&json!([1, 2])).is_err());
+        let r = parse_axis_points(&json!({"01": [[0.1, 0.1], [0.3, 0.1], [0.3, 0.4], [0.1, 0.4]]})).unwrap().unwrap();
+        assert_eq!(r["01"].as_array().unwrap().len(), 4);
+        assert!(parse_axis_points(&json!({"01": [[0.1, 0.1], [0.3, 0.1]]})).is_err());
+        assert!(parse_axis_points(&json!({"01": [[0.1, 0.1], [0.3, 1.1], [0.2, 0.2]]})).is_err());
     }
 
     #[test]

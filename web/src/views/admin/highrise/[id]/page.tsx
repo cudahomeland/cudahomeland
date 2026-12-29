@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import maplibregl, { type GeoJSONSource, type Map as MlMap } from 'maplibre-gl';
+import { axisShape, type AxisMark } from '@/shared/types';
 import type { GeoJsonGeometry, HighriseBuilding, HighriseBuildingDetail, HighriseImage, HighriseUnit, ImagePlacement, SaleStatus } from '@/shared/types';
 import { Local, placementCorners } from '@/lib/highrise3d';
 import { highriseHref, layoutsFor, SALE_STATUSES, SALE_STATUS_LABEL, UNIT_WORKFLOW_LABEL, type UnitWorkflow } from '@/shared/types';
@@ -766,10 +767,10 @@ function ImageTile({ i, b, canEdit, run }: { i: HighriseImage; b: HighriseBuildi
         <figcaption>
           <b>{i.title || (i.kind === 'floor' ? 'Mặt bằng' : 'Layout')}</b>
           <small>{range}{i.kind === 'layout' ? ` · trục ${i.axes.join(', ')}` : ''}</small>
-          {i.kind === 'floor' && axes.length > 0 && <small className={placed < axes.length ? 'hr-axpt-todo' : 'hr-axpt-done'}>Vị trí căn: {placed}/{axes.length} trục</small>}
+          {i.kind === 'floor' && axes.length > 0 && <small className={placed < axes.length ? 'hr-axpt-todo' : 'hr-axpt-done'}>Ranh căn: {placed}/{axes.length} trục</small>}
           {canEdit && (
             <span className="row" style={{ gap: 6 }}>
-              {i.kind === 'floor' && <button className="link" onClick={() => setPointing(true)}>Chấm vị trí căn</button>}
+              {i.kind === 'floor' && <button className="link" onClick={() => setPointing(true)}>Vẽ ranh căn</button>}
               <button className="link" onClick={() => setEdit(true)}>Sửa</button>
               <button className="link danger" onClick={() => confirm('Xoá ảnh này?') && run(async () => { await api(`/admin/highrise-images/${i.id}`, { method: 'DELETE' }); return 'Đã xoá ảnh.'; })}>Xoá</button>
             </span>
@@ -798,25 +799,59 @@ function planAxes(i: HighriseImage, b: HighriseBuildingDetail): string[] {
 }
 
 /**
- * Chấm vị trí từng trục căn lên ảnh mặt bằng tầng: chọn trục → bấm vào căn đó trên ảnh (tự chuyển sang trục chưa chấm kế tiếp).
- * Trang Cao tầng dùng các điểm này để ghim căn khách đang xem trên mô hình 3D và trên ảnh mặt bằng.
+ * Vẽ ranh từng căn (theo trục) lên ảnh mặt bằng tầng: chọn trục → kéo chuột thành hình chữ nhật quanh căn,
+ * hoặc bấm từng góc rồi bấm lại góc đầu (hay nút "Xong ranh") cho căn không vuông. Xong một trục, tự chuyển trục kế tiếp.
+ * Trang Cao tầng tô ranh căn khách đang xem trên mô hình 3D và trên ảnh mặt bằng.
  */
 function AxisPointsDialog({ i, axes: initAxes, onClose, run }: { i: HighriseImage; axes: string[]; onClose: () => void; run: (fn: () => Promise<string | void>) => void }) {
-  const [pts, setPts] = useState<Record<string, [number, number]>>(() => ({ ...(i.axisPoints ?? {}) }));
+  type XY = [number, number];
+  const [pts, setPts] = useState<Record<string, AxisMark>>(() => ({ ...(i.axisPoints ?? {}) }));
   const [axes, setAxes] = useState(initAxes);
-  const [cur, setCur] = useState<string | null>(() => initAxes.find((a) => !i.axisPoints?.[a]) ?? initAxes[0] ?? null);
+  const [cur, setCurRaw] = useState<string | null>(() => initAxes.find((a) => !i.axisPoints?.[a]) ?? initAxes[0] ?? null);
+  const [draft, setDraft] = useState<XY[]>([]);
+  const [drag, setDrag] = useState<{ a: XY; b: XY; px: XY; moved: boolean } | null>(null);
   const [extra, setExtra] = useState('');
   const [saving, setSaving] = useState(false);
+  const boxRef = useRef<HTMLDivElement>(null);
   const dirty = JSON.stringify(pts) !== JSON.stringify(i.axisPoints ?? {});
-  const close = () => { if (!dirty || confirm('Bỏ các vị trí chưa lưu?')) onClose(); };
-  const place = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (!cur) return;
-    const r = e.currentTarget.getBoundingClientRect();
-    const xy: [number, number] = [Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), Math.min(1, Math.max(0, (e.clientY - r.top) / r.height))];
-    const next = { ...pts, [cur]: xy };
+  const setCur = (a: string | null) => { setCurRaw(a); setDraft([]); };
+  const close = () => { if (!dirty || confirm('Bỏ các ranh căn chưa lưu?')) onClose(); };
+  const frac = (e: { clientX: number; clientY: number }): XY => {
+    const r = boxRef.current!.getBoundingClientRect();
+    return [Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), Math.min(1, Math.max(0, (e.clientY - r.top) / r.height))];
+  };
+  const r4 = (p: XY): XY => [Math.round(p[0] * 1e4) / 1e4, Math.round(p[1] * 1e4) / 1e4];
+  const finish = (ring: XY[]) => {
+    if (!cur || ring.length < 3) return;
+    const next = { ...pts, [cur]: ring.map(r4) };
     setPts(next);
     const k = axes.indexOf(cur);
     setCur([...axes.slice(k + 1), ...axes.slice(0, k)].find((a) => !next[a]) ?? cur);
+  };
+  const onDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!cur || e.button !== 0) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const p = frac(e);
+    setDrag({ a: p, b: p, px: [e.clientX, e.clientY], moved: false });
+  };
+  const onMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!drag) return;
+    const moved = drag.moved || Math.hypot(e.clientX - drag.px[0], e.clientY - drag.px[1]) > 6;
+    setDrag({ ...drag, b: frac(e), moved });
+  };
+  const onUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!drag) return;
+    const d = drag; setDrag(null);
+    if (d.moved && !draft.length) {
+      const [x0, y0] = d.a, [x1, y1] = frac(e);
+      if (Math.abs(x1 - x0) > 0.003 && Math.abs(y1 - y0) > 0.003) finish([[x0, y0], [x1, y0], [x1, y1], [x0, y1]]);
+      return;
+    }
+    // bấm từng góc; bấm lại gần góc đầu = khép ranh
+    const r = boxRef.current!.getBoundingClientRect();
+    const p = frac(e);
+    if (draft.length >= 3 && Math.hypot((p[0] - draft[0][0]) * r.width, (p[1] - draft[0][1]) * r.height) < 12) { finish(draft); setDraft([]); return; }
+    setDraft([...draft, p]);
   };
   const addAxis = () => {
     const a = normAxis(extra);
@@ -829,13 +864,15 @@ function AxisPointsDialog({ i, axes: initAxes, onClose, run }: { i: HighriseImag
     run(async () => {
       try { await api(`/admin/highrise-images/${i.id}`, { method: 'PATCH', body: { axisPoints: pts } }); } finally { setSaving(false); }
       onClose();
-      return `Đã lưu vị trí ${Object.keys(pts).length} trục căn.`;
+      return `Đã lưu ranh ${Object.keys(pts).length} căn.`;
     });
   };
+  const poly = (r: XY[]) => r.map(([x, y]) => `${x},${y}`).join(' ');
+  const rect = drag?.moved && !draft.length ? [drag.a, [drag.b[0], drag.a[1]], drag.b, [drag.a[0], drag.b[1]]] as XY[] : null;
   return (
-    <Dialog title={`Chấm vị trí căn – ${i.title || 'Mặt bằng'}`} onClose={close}>
-      <div className="hr-axpt">
-        <p className="muted small">Chọn trục bên dưới rồi bấm vào giữa căn đó trên ảnh. Xong một trục, web tự chuyển sang trục chưa chấm kế tiếp. Bấm lại để chấm lại trục đang chọn.</p>
+    <Dialog title={`Vẽ ranh căn – ${i.title || 'Mặt bằng'}`} onClose={close}>
+      <div className="hr-axpt" onKeyDown={(e) => { if (e.key === 'Enter' && draft.length >= 3) { e.preventDefault(); finish(draft); setDraft([]); } }}>
+        <p className="muted small">Chọn trục bên dưới rồi <b>kéo chuột</b> thành hình chữ nhật bao căn đó trên ảnh. Căn không vuông: <b>bấm từng góc</b>, xong bấm lại góc đầu (hoặc nút “Xong ranh”). Xong một căn, web tự chuyển sang trục chưa vẽ kế tiếp; vẽ lại để sửa trục đang chọn.</p>
         <div className="hr-axpt-axes" role="group" aria-label="Trục căn">
           {axes.map((a) => (
             <button key={a} type="button" className={`${a === cur ? 'on' : ''} ${pts[a] ? 'done' : ''}`} aria-pressed={a === cur} onClick={() => setCur(a)}>
@@ -848,20 +885,28 @@ function AxisPointsDialog({ i, axes: initAxes, onClose, run }: { i: HighriseImag
           </span>
         </div>
         <div className="hr-axpt-scroll">
-          <div className={`hr-axpt-img${cur ? ' picking' : ''}`} onClick={place} data-testid="axis-plan">
+          <div ref={boxRef} className={`hr-axpt-img${cur ? ' picking' : ''}`} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} data-testid="axis-plan">
             <img src={i.url} alt={i.title ?? 'Mặt bằng'} draggable={false} />
-            {Object.entries(pts).map(([a, [x, y]]) => (
+            <svg className="hr-axpt-svg" viewBox="0 0 1 1" preserveAspectRatio="none" aria-hidden>
+              {Object.entries(pts).map(([a, m]) => { const s = axisShape(m); return s.ring && <polygon key={a} className={a === cur ? 'on' : ''} points={poly(s.ring)} />; })}
+              {rect && <polygon className="draft" points={poly(rect)} />}
+              {draft.length > 0 && <polyline className="draft" points={poly(drag?.moved ? draft : [...draft, ...(drag ? [drag.b] : [])])} />}
+            </svg>
+            {draft.map(([x, y], k) => <span key={k} className={`hr-axpt-vx${k === 0 && draft.length >= 3 ? ' first' : ''}`} style={{ left: `${x * 100}%`, top: `${y * 100}%` }} />)}
+            {Object.entries(pts).map(([a, m]) => { const { c: [x, y] } = axisShape(m); return (
               <span key={a} className={`hr-axpt-pin${a === cur ? ' on' : ''}`} style={{ left: `${x * 100}%`, top: `${y * 100}%` }}
-                onClick={(e) => { e.stopPropagation(); setCur(a); }} title={`Trục ${a}`}>{a}</span>
-            ))}
+                onPointerDown={(e) => e.stopPropagation()} onPointerUp={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); setCur(a); }} title={`Trục ${a}`}>{a}</span>
+            ); })}
           </div>
         </div>
         <div className="row hr-axpt-foot">
-          <span className="muted small">Đã chấm {axes.filter((a) => pts[a]).length}/{axes.length} trục{cur ? ` · đang chọn trục ${cur}` : ''}</span>
-          {cur && pts[cur] && <button type="button" className="btn small" onClick={() => { const { [cur]: _, ...rest } = pts; setPts(rest); }}>Bỏ vị trí trục {cur}</button>}
+          <span className="muted small">Đã vẽ {axes.filter((a) => pts[a]).length}/{axes.length} căn{cur ? ` · đang chọn trục ${cur}` : ''}{draft.length ? ` · ${draft.length} góc` : ''}</span>
+          {draft.length >= 3 && <button type="button" className="btn small primary" onClick={() => { finish(draft); setDraft([]); }}>Xong ranh</button>}
+          {draft.length > 0 && <button type="button" className="btn small" onClick={() => setDraft([])}>Huỷ nét đang vẽ</button>}
+          {cur && pts[cur] && !draft.length && <button type="button" className="btn small" onClick={() => { const { [cur]: _, ...rest } = pts; setPts(rest); }}>Xoá ranh trục {cur}</button>}
           <span style={{ flex: 1 }} />
           <button type="button" className="btn" onClick={close}>Đóng</button>
-          <button type="button" className="btn primary" disabled={!dirty || saving} onClick={save}>{saving ? 'Đang lưu…' : 'Lưu vị trí'}</button>
+          <button type="button" className="btn primary" disabled={!dirty || saving} onClick={save}>{saving ? 'Đang lưu…' : 'Lưu ranh căn'}</button>
         </div>
       </div>
     </Dialog>

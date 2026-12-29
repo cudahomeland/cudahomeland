@@ -284,7 +284,7 @@ export class HighriseLayer implements CustomLayerInterface {
   private hoverKey = '';
   private hoverMat = new THREE.MeshBasicMaterial({ color: '#38bdf8', transparent: true, opacity: 0.7, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 });
   private labels: { el: HTMLElement; lngLat: Pt; z: number }[] = [];
-  private pin: { el: HTMLElement; lngLat: Pt; z: number } | null = null;
+  private pin: { el: HTMLElement; lngLat: Pt; z: number; ring?: { el: SVGPolygonElement; pts: Pt[] } | null } | null = null;
   private state: { towers: Tower[]; sel: string | null; floor: number | null; hover: string | null; plan: FloorPlan | null } = { towers: [], sel: null, floor: null, hover: null, plan: null };
   private planTex: { url: string; tex: THREE.Texture | null; mat: THREE.Material | null } | null = null;
 
@@ -333,7 +333,7 @@ export class HighriseLayer implements CustomLayerInterface {
   /** Nhãn HTML neo trên đỉnh tòa: vị trí tính lại mỗi khung hình theo góc nhìn 3D. */
   setLabels(labels: { el: HTMLElement; lngLat: Pt; z: number }[]) { this.labels = labels; this.map?.triggerRepaint(); }
   /** Ghim HTML (căn đang xem) neo tại một điểm trên mặt sàn tầng cắt; null = bỏ ghim. */
-  setPin(pin: { el: HTMLElement; lngLat: Pt; z: number } | null) { this.pin = pin; if (pin) pin.el.style.visibility = 'hidden'; this.map?.triggerRepaint(); }
+  setPin(pin: { el: HTMLElement; lngLat: Pt; z: number; ring?: { el: SVGPolygonElement; pts: Pt[] } | null } | null) { this.pin = pin; if (pin) pin.el.style.visibility = 'hidden'; this.map?.triggerRepaint(); }
   /** Bấm / rê chuột: tia từ điểm màn hình (px CSS) → tòa và tầng trúng (theo cao độ điểm chạm). */
   pick(px: number, py: number): { id: string; floor: number } | null {
     if (!this.map || !this.root.children.length) return null;
@@ -407,6 +407,18 @@ export class HighriseLayer implements CustomLayerInterface {
     const cv = this.map.getCanvas();
     const w = cv.clientWidth; const h = cv.clientHeight;
     const v = new THREE.Vector4();
+    const ring = this.pin?.ring;
+    if (ring) {
+      // ranh căn đang xem: chiếu từng góc lên màn hình (cùng cao độ mặt sàn tầng cắt)
+      const out: string[] = [];
+      for (const p of ring.pts) {
+        const [x, y] = this.local.toM(p);
+        v.set(x, y, this.pin!.z, 1).applyMatrix4(this.camera.projectionMatrix);
+        if (v.w <= 0) { out.length = 0; break; }
+        out.push(`${(((v.x / v.w + 1) / 2) * w).toFixed(1)},${(((1 - v.y / v.w) / 2) * h).toFixed(1)}`);
+      }
+      ring.el.setAttribute('points', out.join(' '));
+    }
     for (const lb of all) {
       const [x, y] = this.local.toM(lb.lngLat);
       v.set(x, y, lb.z, 1).applyMatrix4(this.camera.projectionMatrix);

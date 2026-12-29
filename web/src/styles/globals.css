@@ -1434,3 +1434,23 @@ a.ct-item:hover { border-color: var(--accent); transform: translateY(-1px); tran
 .hr-plan .hr-plan-mark { position: absolute; width: 16px; height: 16px; margin: -8px 0 0 -8px; border-radius: 50%; background: #dc2626; box-shadow: 0 0 0 2px #fff; animation: hr-pin-pulse 1.6s ease-out infinite; }
 .hr-plan .hr-plan-mark b { position: absolute; bottom: 20px; left: 50%; transform: translateX(-50%); background: #dc2626; color: #fff; font: 700 11px/1 system-ui, sans-serif; padding: 3px 6px; border-radius: 999px; white-space: nowrap; }
 .hr-plan.big .hr-plan-fig { width: 100% !important; }
+.hr-axpt-img { touch-action: none; }
+.hr-axpt-svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+.hr-axpt-svg polygon { fill: rgb(22 163 74 / .18); stroke: #16a34a; stroke-width: 2.5; vector-effect: non-scaling-stroke; }
+.hr-axpt-svg polygon.on { fill: rgb(220 38 38 / .2); stroke: #dc2626; }
+.hr-axpt-svg .draft { fill: rgb(220 38 38 / .12); stroke: #dc2626; stroke-width: 2; stroke-dasharray: 6 4; vector-effect: non-scaling-stroke; }
+.hr-axpt-svg polyline.draft { fill: none; }
+.hr-axpt-vx { position: absolute; width: 10px; height: 10px; margin: -5px 0 0 -5px; border-radius: 50%; background: #dc2626; box-shadow: 0 0 0 2px #fff; pointer-events: none; }
+.hr-axpt-vx.first { width: 18px; height: 18px; margin: -9px 0 0 -9px; background: #fff; border: 3px solid #dc2626; }
+/* Cao tầng: ranh căn đang xem (thay chấm đỏ khi quản trị đã vẽ ranh) */
+.hr-pin-ring { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.hr-pin-ring[hidden] { display: none; }
+.hr-pin-ring polygon { fill: rgb(220 38 38 / .22); stroke: #dc2626; stroke-width: 3.5; stroke-linejoin: round; filter: drop-shadow(0 0 3px rgb(255 255 255 / .9)); animation: hr-ring-pulse 1.8s ease-in-out infinite; }
+@keyframes hr-ring-pulse { 0%, 100% { fill: rgb(220 38 38 / .14); } 50% { fill: rgb(220 38 38 / .34); } }
+/* có ranh: nhãn nổi phía trên căn, nối vạch xuống tâm căn, không có chấm */
+.hr-pin.ring i { height: 34px; }
+.hr-pin.ring i::after { display: none; }
+.hr-plan .hr-plan-ring { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.hr-plan .hr-plan-ring polygon { fill: rgb(220 38 38 / .25); stroke: #dc2626; stroke-width: 2.5; vector-effect: non-scaling-stroke; animation: hr-ring-pulse 1.8s ease-in-out infinite; }
+.hr-plan .hr-plan-mark.ring { width: 0; height: 0; margin: 0; background: none; box-shadow: none; animation: none; }
+.hr-plan .hr-plan-mark.ring b { bottom: auto; top: 0; transform: translate(-50%, -50%); }

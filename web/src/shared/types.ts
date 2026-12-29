@@ -985,8 +985,21 @@ export interface HighriseImage {
   thumbUrl: string;
   /** Vị trí ảnh trên bản đồ (đặt trong quản trị): tâm, bề rộng (m), góc xoay theo chiều kim đồng hồ (độ) */
   placement?: ImagePlacement | null;
-  /** Vị trí trục căn trên ảnh mặt bằng: {"01": [x, y]}, x/y tỉ lệ 0..1 theo bề rộng/chiều cao ảnh */
-  axisPoints?: Record<string, [number, number]> | null;
+  /** Vị trí trục căn trên ảnh mặt bằng: {"01": [x, y]} (điểm) hoặc {"01": [[x, y], …]} (ranh căn); x/y tỉ lệ 0..1 theo bề rộng/chiều cao ảnh */
+  axisPoints?: Record<string, AxisMark> | null;
+}
+
+/** Vị trí một trục căn trên ảnh mặt bằng: điểm [x, y] hoặc ranh căn [[x, y], …] (x, y: 0..1 từ góc trên trái ảnh) */
+export type AxisMark = [number, number] | [number, number][];
+
+/** Tâm và ranh (nếu có) của vị trí trục căn. */
+export function axisShape(m: AxisMark): { c: [number, number]; ring: [number, number][] | null } {
+  if (!Array.isArray(m[0])) return { c: m as [number, number], ring: null };
+  const r = m as [number, number][];
+  let a = 0, cx = 0, cy = 0;
+  r.forEach(([x1, y1], i) => { const [x2, y2] = r[(i + 1) % r.length]; const k = x1 * y2 - x2 * y1; a += k; cx += (x1 + x2) * k; cy += (y1 + y2) * k; });
+  const c: [number, number] = Math.abs(a) > 1e-9 ? [cx / (3 * a), cy / (3 * a)] : [r.reduce((s, p) => s + p[0], 0) / r.length, r.reduce((s, p) => s + p[1], 0) / r.length];
+  return { c, ring: r };
 }
 
 export interface ImagePlacement { lng: number; lat: number; width: number; rotation: number }
