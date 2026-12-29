@@ -985,6 +985,8 @@ export interface HighriseImage {
   thumbUrl: string;
   /** Vị trí ảnh trên bản đồ (đặt trong quản trị): tâm, bề rộng (m), góc xoay theo chiều kim đồng hồ (độ) */
   placement?: ImagePlacement | null;
+  /** Vị trí trục căn trên ảnh mặt bằng: {"01": [x, y]}, x/y tỉ lệ 0..1 theo bề rộng/chiều cao ảnh */
+  axisPoints?: Record<string, [number, number]> | null;
 }
 
 export interface ImagePlacement { lng: number; lat: number; width: number; rotation: number }

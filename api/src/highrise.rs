@@ -45,7 +45,7 @@ const U_COLS: &str = "u.id, u.floor, u.axis, u.code, u.unit_type, u.area_net, u.
 pub const UNIT_WORKFLOW: [&str; 4] = ["draft", "review", "published", "rejected"];
 /// Người đăng căn (Kinh doanh) – hiện tên + SĐT ngoài trang để khách gọi thẳng.
 const U_AGENT: &str = "LEFT JOIN users cu ON cu.id = u.created_by AND cu.is_active = 1 AND cu.role <> 'CUSTOMER'";
-const I_COLS: &str = "i.id, i.kind, i.title, i.floor_from, i.floor_to, i.axes, i.width, i.height, i.sort_order, i.placement";
+const I_COLS: &str = "i.id, i.kind, i.title, i.floor_from, i.floor_to, i.axes, i.width, i.height, i.sort_order, i.placement, i.axis_points";
 
 fn building_json(r: &Value) -> Value {
     json!({
@@ -91,6 +91,7 @@ fn image_json(r: &Value) -> Value {
         "axes": axes, "width": r.oi("width"), "height": r.oi("height"), "sortOrder": r.i("sort_order"),
         "url": image_url(&r.s("id"), false), "thumbUrl": image_url(&r.s("id"), true),
         "placement": r.j("placement", Value::Null),
+        "axisPoints": r.j("axis_points", Value::Null),
     })
 }
 
@@ -1070,6 +1071,10 @@ pub async fn update_image(c: &mut Ctx, id: &str) -> ApiResult<Response> {
         sets.push("placement = ?".into());
         params.push(parse_placement(v)?.map(|p| p.to_string()).into());
     }
+    if let Some(v) = b.get("axisPoints") {
+        sets.push("axis_points = ?".into());
+        params.push(parse_axis_points(v)?.map(|p| p.to_string()).into());
+    }
     if let Some(v) = b.get("sortOrder") {
         sets.push("sort_order = ?".into());
         params.push(v.as_i64().unwrap_or(0).clamp(0, 9999).into());
@@ -1102,6 +1107,33 @@ pub fn parse_placement(v: &Value) -> ApiResult<Option<Value>> {
     Ok(Some(json!({ "lng": r6(lng), "lat": r6(lat), "width": r2(width), "rotation": r2(rot) })))
 }
 
+/// Vị trí trục căn trên ảnh mặt bằng: {"01": [x, y]} với x, y trong 0..1. `null` / {} = bỏ hết.
+pub fn parse_axis_points(v: &Value) -> ApiResult<Option<Value>> {
+    if v.is_null() {
+        return Ok(None);
+    }
+    let Some(o) = v.as_object() else {
+        return Err(ApiError::BadRequest("Vị trí trục căn phải dạng {\"01\": [x, y]}".into()));
+    };
+    if o.len() > 200 {
+        return Err(ApiError::BadRequest("Tối đa 200 trục căn trên một mặt bằng".into()));
+    }
+    let r4 = |x: f64| (x * 10000.0).round() / 10000.0;
+    let mut out = serde_json::Map::new();
+    for (k, p) in o {
+        let axis = clean_text(k);
+        if axis.is_empty() || axis.chars().count() > 10 {
+            return Err(ApiError::BadRequest(format!("Trục căn \"{k}\" không hợp lệ")));
+        }
+        let xy: Vec<f64> = p.as_array().map(|a| a.iter().filter_map(Value::as_f64).collect()).unwrap_or_default();
+        if xy.len() != 2 || xy.iter().any(|x| !x.is_finite() || !(0.0..=1.0).contains(x)) {
+            return Err(ApiError::BadRequest(format!("Vị trí trục {axis} phải là [x, y] trong khoảng 0..1")));
+        }
+        out.insert(axis, json!([r4(xy[0]), r4(xy[1])]));
+    }
+    Ok(if out.is_empty() { None } else { Some(Value::Object(out)) })
+}
+
 pub async fn delete_image(c: &mut Ctx, id: &str) -> ApiResult<Response> {
     let u = c.require("property.publish")?;
     let r = load_image(c, &u, id).await?;
@@ -1123,6 +1155,17 @@ pub async fn delete_image(c: &mut Ctx, id: &str) -> ApiResult<Response> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn axis_points() {
+        assert!(parse_axis_points(&Value::Null).unwrap().is_none());
+        assert!(parse_axis_points(&json!({})).unwrap().is_none());
+        let p = parse_axis_points(&json!({"01": [0.123456, 0.5], " 05A ": [0, 1]})).unwrap().unwrap();
+        assert_eq!(p, json!({"01": [0.1235, 0.5], "05A": [0.0, 1.0]}));
+        assert!(parse_axis_points(&json!({"01": [1.2, 0.5]})).is_err());
+        assert!(parse_axis_points(&json!({"01": [0.2]})).is_err());
+        assert!(parse_axis_points(&json!([1, 2])).is_err());
+    }
 
     #[test]
     fn placement() {

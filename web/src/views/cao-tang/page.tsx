@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import maplibregl, { type GeoJSONSource, type Map as MlMap } from 'maplibre-gl';
 import { LocateControl } from '@/lib/locate';
-import { HighriseLayer, siteFeatures, type FloorPlan } from '@/lib/highrise3d';
+import { HighriseLayer, placementPoint, siteFeatures, type FloorPlan } from '@/lib/highrise3d';
 import type { HighriseBuilding, HighriseBuildingDetail, HighriseImage, HighriseUnit } from '@/shared/types';
 import { bedroomsOf, buildingSlug, floorPlansFor, highriseHref, layoutsFor, projectSlug, SALE_STATUS_LABEL, unitSlug } from '@/shared/types';
 import { baseStyle, applyBasemap, type Basemap } from '@/lib/imagery';
@@ -163,6 +163,13 @@ export default function HighrisePage() {
     const img = floorPlansFor(detail.images, f).find((i) => i.placement && i.width && i.height);
     return img ? { url: img.url, placement: img.placement!, aspect: img.height! / img.width! } : null;
   }, [detail, selId, shownFloor]);
+  // Ghim căn đang xem trên mặt sàn 3D: vị trí trục căn đã chấm trên ảnh mặt bằng tầng của căn (trong quản trị)
+  const unitPin = useMemo<UnitPin | null>(() => {
+    if (!unit || !detail || detail.id !== selId || shownFloor !== unit.floor) return null;
+    const img = floorPlansFor(detail.images, unit.floor).find((i) => i.placement && i.width && i.height && i.axisPoints?.[unit.axis]);
+    if (!img) return null;
+    return { label: unitSlug(unit).toUpperCase(), lngLat: placementPoint(img.placement!, img.height! / img.width!, img.axisPoints![unit.axis]), z: unit.floor * detail.floorHeight + 0.05 };
+  }, [unit, detail, selId, shownFloor]);
   const sel = buildings.find((b) => b.id === selId) ?? null;
 
   return (
@@ -178,7 +185,7 @@ export default function HighrisePage() {
       </header>
 
       <div ref={mainRef} className={`hr-main${narrow ? ` has-sheet sheet-${sheet.snap}` : ''}${narrow && unit && detail ? ' unit-open' : ''}${hidePanel ? ' panel-hidden' : ''}`}>
-        <HighriseMap buildings={buildings} sel={sel} frame={`${!!(unit && detail)}|${hidePanel}|${narrow && unit ? unitSnap : ''}`} floor={shownFloor} plan={floorPlan} basemap={basemap} onSelect={selectBuilding}
+        <HighriseMap buildings={buildings} sel={sel} hideLabels={!!(unit && detail)} pin={unitPin} frame={`${!!(unit && detail)}|${hidePanel}|${narrow && unit ? unitSnap : ''}`} floor={shownFloor} plan={floorPlan} basemap={basemap} onSelect={selectBuilding}
           onFloor={(f) => { setFloor(f); setUnitId(null); setPanelHidden(false); if (sheet.snap === 'peek') openSheet('half'); }}
           floorTip={(f) => { const n = detail?.units.filter((u) => u.floor === f && u.saleStatus === 'available').length ?? 0; return `${detail ? floorName(f, detail.podiumFloors) : `Tầng ${f}`}${n ? ` · còn ${n} căn` : ''} – bấm để xem`; }} />
 
@@ -225,8 +232,10 @@ export default function HighrisePage() {
 
 // ---------------------------------------------------------------- Bản đồ 3D
 
-function HighriseMap({ buildings, sel, frame, floor, plan, basemap, onSelect, onFloor, floorTip }: {
-  buildings: HighriseBuilding[]; sel: HighriseBuilding | null; frame: string; floor: number | null; plan: FloorPlan | null; basemap: Basemap; onSelect: (id: string) => void;
+type UnitPin = { label: string; lngLat: [number, number]; z: number };
+
+function HighriseMap({ buildings, sel, hideLabels, pin, frame, floor, plan, basemap, onSelect, onFloor, floorTip }: {
+  buildings: HighriseBuilding[]; sel: HighriseBuilding | null; hideLabels: boolean; pin: UnitPin | null; frame: string; floor: number | null; plan: FloorPlan | null; basemap: Basemap; onSelect: (id: string) => void;
   onFloor: (f: number) => void; floorTip: (f: number) => string;
 }) {
   const selRef = useRef<string | null>(null);
@@ -314,6 +323,13 @@ function HighriseMap({ buildings, sel, frame, floor, plan, basemap, onSelect, on
 
   // Khối nhà 3D, lô đất, nhãn cụm tòa (nhãn đặt trên đỉnh tòa, do lớp 3D tính vị trí mỗi khung hình)
   const fitted = useRef(false);
+  const pinRef = useRef<HTMLDivElement>(null);
+  const pinKey = pin ? `${pin.label}|${pin.lngLat.join(',')}|${pin.z}` : '';
+  useEffect(() => {
+    if (!map) return;
+    layer.current?.setPin(pin && pinRef.current ? { el: pinRef.current, lngLat: pin.lngLat, z: pin.z } : null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [map, pinKey]);
   const labelsRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!map) return;
@@ -448,7 +464,9 @@ function HighriseMap({ buildings, sel, frame, floor, plan, basemap, onSelect, on
       <div ref={ref} className="hr-map" />
       <NavDial bearing={bearing} mode={mode} onFace={faceDirection} onMode={switchMode}
         modeTitle="Đang xem 2D – bấm để xem khối nhà 3D" panoTitle={mode === '360' ? 'Dừng tự xoay' : 'Tự xoay 360° quanh tòa'} />
-      <div ref={labelsRef} className="hr-labels" />
+      {/* đang xem một căn: ẩn nhãn tòa (tên + "Còn N căn") cho khỏi che mô hình */}
+      <div ref={labelsRef} className="hr-labels" hidden={hideLabels} />
+      <div className="hr-labels hr-pin-box"><div ref={pinRef} className="hr-pin" hidden={!pin} aria-label={pin ? `Vị trí căn ${pin.label}` : undefined}><b>{pin?.label}</b><i /></div></div>
       <div ref={tipRef} className="hr-floor-tip" hidden />
     </>
   );
@@ -506,7 +524,11 @@ function FloorPanel({ d, floor, setFloor, unitId, setUnit, typeFilter, setTypeFi
   const shown = onFloor.filter((u) => (!typeFilter || u.unitType === typeFilter) && (!onlyAvail || u.saleStatus === 'available'));
   const avail = onFloor.filter((u) => u.saleStatus === 'available').length;
   const ov = all ? overviewFloor(d) : null;
-  const plan = floorPlansFor(d.images, all ? ov ?? 0 : floor)[0];
+  // Đang xem một căn: mặt bằng tầng của căn đó, ưu tiên ảnh đã chấm vị trí trục căn → đánh dấu căn trên ảnh
+  const cur = unitId ? d.units.find((u) => u.id === unitId) ?? null : null;
+  const curPlans = cur ? floorPlansFor(d.images, cur.floor) : [];
+  const plan = (cur && (curPlans.find((i) => i.axisPoints?.[cur.axis]) ?? curPlans[0])) || floorPlansFor(d.images, all ? ov ?? 0 : floor)[0];
+  const mark = cur && plan?.axisPoints?.[cur.axis];
   const allAvail = d.units.filter((u) => u.saleStatus === 'available').length;
   // Cả tòa: ▼ xuống tầng trên cùng, ▲ lên tầng 1 (bắt đầu lọc theo tầng)
   const step = (k: number) => { const f = all ? (k > 0 ? 1 : d.floors) : floor + k; if (f >= 1 && f <= d.floors) setFloor(f); };
@@ -534,7 +556,10 @@ function FloorPanel({ d, floor, setFloor, unitId, setUnit, typeFilter, setTypeFi
 
       {plan && (
         <button type="button" className="hr-plan" onClick={() => onZoom(plan)} title="Bấm để xem lớn">
-          <img {...sharp(plan)} alt={plan.title ?? `Mặt bằng tầng ${floor}`} loading="lazy" />
+          <span className="hr-plan-fig" style={plan.width && plan.height ? { aspectRatio: `${plan.width} / ${plan.height}`, width: `min(100%, ${Math.round((260 * plan.width) / plan.height)}px)` } : undefined}>
+            <img {...sharp(plan)} alt={plan.title ?? `Mặt bằng tầng ${floor}`} loading="lazy" />
+            {mark && cur && <i className="hr-plan-mark" style={{ left: `${mark[0] * 100}%`, top: `${mark[1] * 100}%` }} title={`Vị trí căn ${cur.code}`}><b>{unitSlug(cur).toUpperCase()}</b></i>}
+          </span>
           <span>🔍 {plan.title || 'Mặt bằng tầng'}</span>
         </button>
       )}

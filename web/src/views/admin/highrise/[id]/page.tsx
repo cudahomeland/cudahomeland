@@ -752,8 +752,11 @@ function ImagesCard({ b, canEdit, run }: { b: HighriseBuildingDetail; canEdit: b
   );
 }
 
-function ImageTile({ i, b, canEdit, run }: { i: HighriseImage; b: HighriseBuilding; canEdit: boolean; run: (fn: () => Promise<string | void>) => void }) {
+function ImageTile({ i, b, canEdit, run }: { i: HighriseImage; b: HighriseBuildingDetail; canEdit: boolean; run: (fn: () => Promise<string | void>) => void }) {
   const [edit, setEdit] = useState(false);
+  const [pointing, setPointing] = useState(false);
+  const axes = i.kind === 'floor' ? planAxes(i, b) : [];
+  const placed = axes.filter((a) => i.axisPoints?.[a]).length;
   const [v, setV] = useState({ title: i.title ?? '', floorFrom: i.floorFrom ? String(i.floorFrom) : '', floorTo: i.floorTo ? String(i.floorTo) : '', axes: i.axes.join(', ') });
   const range = i.floorFrom ? (i.floorFrom === i.floorTo ? `Tầng ${i.floorFrom}` : `Tầng ${i.floorFrom}–${i.floorTo}`) : 'Mọi tầng';
   return (
@@ -763,8 +766,10 @@ function ImageTile({ i, b, canEdit, run }: { i: HighriseImage; b: HighriseBuildi
         <figcaption>
           <b>{i.title || (i.kind === 'floor' ? 'Mặt bằng' : 'Layout')}</b>
           <small>{range}{i.kind === 'layout' ? ` · trục ${i.axes.join(', ')}` : ''}</small>
+          {i.kind === 'floor' && axes.length > 0 && <small className={placed < axes.length ? 'hr-axpt-todo' : 'hr-axpt-done'}>Vị trí căn: {placed}/{axes.length} trục</small>}
           {canEdit && (
             <span className="row" style={{ gap: 6 }}>
+              {i.kind === 'floor' && <button className="link" onClick={() => setPointing(true)}>Chấm vị trí căn</button>}
               <button className="link" onClick={() => setEdit(true)}>Sửa</button>
               <button className="link danger" onClick={() => confirm('Xoá ảnh này?') && run(async () => { await api(`/admin/highrise-images/${i.id}`, { method: 'DELETE' }); return 'Đã xoá ảnh.'; })}>Xoá</button>
             </span>
@@ -781,6 +786,84 @@ function ImageTile({ i, b, canEdit, run }: { i: HighriseImage; b: HighriseBuildi
           <span className="row" style={{ gap: 6 }}><button className="btn small primary">Lưu</button><button type="button" className="btn small" onClick={() => setEdit(false)}>Huỷ</button></span>
         </form>
       )}
+      {pointing && <AxisPointsDialog i={i} axes={axes} onClose={() => setPointing(false)} run={run} />}
     </figure>
+  );
+}
+
+/** Trục căn của các tầng mà ảnh mặt bằng áp dụng (theo căn đã nhập), cộng các trục đã chấm sẵn. */
+function planAxes(i: HighriseImage, b: HighriseBuildingDetail): string[] {
+  const from = i.floorFrom ?? 1, to = i.floorTo ?? i.floorFrom ?? b.floors;
+  return axesOf([...b.units.filter((u) => u.floor >= from && u.floor <= to), ...Object.keys(i.axisPoints ?? {}).map((axis) => ({ axis }))]);
+}
+
+/**
+ * Chấm vị trí từng trục căn lên ảnh mặt bằng tầng: chọn trục → bấm vào căn đó trên ảnh (tự chuyển sang trục chưa chấm kế tiếp).
+ * Trang Cao tầng dùng các điểm này để ghim căn khách đang xem trên mô hình 3D và trên ảnh mặt bằng.
+ */
+function AxisPointsDialog({ i, axes: initAxes, onClose, run }: { i: HighriseImage; axes: string[]; onClose: () => void; run: (fn: () => Promise<string | void>) => void }) {
+  const [pts, setPts] = useState<Record<string, [number, number]>>(() => ({ ...(i.axisPoints ?? {}) }));
+  const [axes, setAxes] = useState(initAxes);
+  const [cur, setCur] = useState<string | null>(() => initAxes.find((a) => !i.axisPoints?.[a]) ?? initAxes[0] ?? null);
+  const [extra, setExtra] = useState('');
+  const [saving, setSaving] = useState(false);
+  const dirty = JSON.stringify(pts) !== JSON.stringify(i.axisPoints ?? {});
+  const close = () => { if (!dirty || confirm('Bỏ các vị trí chưa lưu?')) onClose(); };
+  const place = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!cur) return;
+    const r = e.currentTarget.getBoundingClientRect();
+    const xy: [number, number] = [Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), Math.min(1, Math.max(0, (e.clientY - r.top) / r.height))];
+    const next = { ...pts, [cur]: xy };
+    setPts(next);
+    const k = axes.indexOf(cur);
+    setCur([...axes.slice(k + 1), ...axes.slice(0, k)].find((a) => !next[a]) ?? cur);
+  };
+  const addAxis = () => {
+    const a = normAxis(extra);
+    if (!a) return;
+    if (!axes.includes(a)) setAxes(axesOf([...axes, a].map((axis) => ({ axis }))));
+    setCur(a); setExtra('');
+  };
+  const save = () => {
+    setSaving(true);
+    run(async () => {
+      try { await api(`/admin/highrise-images/${i.id}`, { method: 'PATCH', body: { axisPoints: pts } }); } finally { setSaving(false); }
+      onClose();
+      return `Đã lưu vị trí ${Object.keys(pts).length} trục căn.`;
+    });
+  };
+  return (
+    <Dialog title={`Chấm vị trí căn – ${i.title || 'Mặt bằng'}`} onClose={close}>
+      <div className="hr-axpt">
+        <p className="muted small">Chọn trục bên dưới rồi bấm vào giữa căn đó trên ảnh. Xong một trục, web tự chuyển sang trục chưa chấm kế tiếp. Bấm lại để chấm lại trục đang chọn.</p>
+        <div className="hr-axpt-axes" role="group" aria-label="Trục căn">
+          {axes.map((a) => (
+            <button key={a} type="button" className={`${a === cur ? 'on' : ''} ${pts[a] ? 'done' : ''}`} aria-pressed={a === cur} onClick={() => setCur(a)}>
+              {a}{pts[a] ? ' ✓' : ''}
+            </button>
+          ))}
+          <span className="hr-axpt-add">
+            <input value={extra} onChange={(e) => setExtra(e.target.value)} placeholder="Trục khác" aria-label="Thêm trục" onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addAxis(); } }} />
+            <button type="button" className="btn small" onClick={addAxis} disabled={!extra.trim()}>Thêm</button>
+          </span>
+        </div>
+        <div className="hr-axpt-scroll">
+          <div className={`hr-axpt-img${cur ? ' picking' : ''}`} onClick={place} data-testid="axis-plan">
+            <img src={i.url} alt={i.title ?? 'Mặt bằng'} draggable={false} />
+            {Object.entries(pts).map(([a, [x, y]]) => (
+              <span key={a} className={`hr-axpt-pin${a === cur ? ' on' : ''}`} style={{ left: `${x * 100}%`, top: `${y * 100}%` }}
+                onClick={(e) => { e.stopPropagation(); setCur(a); }} title={`Trục ${a}`}>{a}</span>
+            ))}
+          </div>
+        </div>
+        <div className="row hr-axpt-foot">
+          <span className="muted small">Đã chấm {axes.filter((a) => pts[a]).length}/{axes.length} trục{cur ? ` · đang chọn trục ${cur}` : ''}</span>
+          {cur && pts[cur] && <button type="button" className="btn small" onClick={() => { const { [cur]: _, ...rest } = pts; setPts(rest); }}>Bỏ vị trí trục {cur}</button>}
+          <span style={{ flex: 1 }} />
+          <button type="button" className="btn" onClick={close}>Đóng</button>
+          <button type="button" className="btn primary" disabled={!dirty || saving} onClick={save}>{saving ? 'Đang lưu…' : 'Lưu vị trí'}</button>
+        </div>
+      </div>
+    </Dialog>
   );
 }

@@ -19,6 +19,14 @@ export function placementCorners(p: ImagePlacement, aspect: number): Pt[] {
   return ([[-1, 1], [1, 1], [1, -1], [-1, -1]] as Pt[]).map(([a, b]) => L.toLngLat([ux[0] * w * a + uy[0] * h * b, ux[1] * w * a + uy[1] * h * b]));
 }
 
+/** Điểm trên ảnh đã đặt vị trí (x, y tỉ lệ 0..1 từ góc trên trái ảnh) → lng/lat. */
+export function placementPoint(p: ImagePlacement, aspect: number, [fx, fy]: [number, number]): Pt {
+  const L = new Local([p.lng, p.lat]);
+  const { ux, uy } = placementAxes(p.rotation);
+  const a = (fx - 0.5) * p.width; const b = (0.5 - fy) * p.width * aspect;
+  return L.toLngLat([ux[0] * a + uy[0] * b, ux[1] * a + uy[1] * b]);
+}
+
 export type FloorPlan = { url: string; placement: ImagePlacement; aspect: number };
 
 export type Tower = { id: string; footprint: unknown; floors: number; podiumFloors: number; floorHeight: number };
@@ -276,6 +284,7 @@ export class HighriseLayer implements CustomLayerInterface {
   private hoverKey = '';
   private hoverMat = new THREE.MeshBasicMaterial({ color: '#38bdf8', transparent: true, opacity: 0.7, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 });
   private labels: { el: HTMLElement; lngLat: Pt; z: number }[] = [];
+  private pin: { el: HTMLElement; lngLat: Pt; z: number } | null = null;
   private state: { towers: Tower[]; sel: string | null; floor: number | null; hover: string | null; plan: FloorPlan | null } = { towers: [], sel: null, floor: null, hover: null, plan: null };
   private planTex: { url: string; tex: THREE.Texture | null; mat: THREE.Material | null } | null = null;
 
@@ -323,6 +332,8 @@ export class HighriseLayer implements CustomLayerInterface {
   }
   /** Nhãn HTML neo trên đỉnh tòa: vị trí tính lại mỗi khung hình theo góc nhìn 3D. */
   setLabels(labels: { el: HTMLElement; lngLat: Pt; z: number }[]) { this.labels = labels; this.map?.triggerRepaint(); }
+  /** Ghim HTML (căn đang xem) neo tại một điểm trên mặt sàn tầng cắt; null = bỏ ghim. */
+  setPin(pin: { el: HTMLElement; lngLat: Pt; z: number } | null) { this.pin = pin; if (pin) pin.el.style.visibility = 'hidden'; this.map?.triggerRepaint(); }
   /** Bấm / rê chuột: tia từ điểm màn hình (px CSS) → tòa và tầng trúng (theo cao độ điểm chạm). */
   pick(px: number, py: number): { id: string; floor: number } | null {
     if (!this.map || !this.root.children.length) return null;
@@ -391,11 +402,12 @@ export class HighriseLayer implements CustomLayerInterface {
   }
 
   private placeLabels() {
-    if (!this.local || !this.map || !this.labels.length) return;
+    const all = this.pin ? [...this.labels, this.pin] : this.labels;
+    if (!this.local || !this.map || !all.length) return;
     const cv = this.map.getCanvas();
     const w = cv.clientWidth; const h = cv.clientHeight;
     const v = new THREE.Vector4();
-    for (const lb of this.labels) {
+    for (const lb of all) {
       const [x, y] = this.local.toM(lb.lngLat);
       v.set(x, y, lb.z, 1).applyMatrix4(this.camera.projectionMatrix);
       if (v.w <= 0) { lb.el.style.visibility = 'hidden'; continue; }
