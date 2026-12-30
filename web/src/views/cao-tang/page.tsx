@@ -182,11 +182,14 @@ export default function HighrisePage() {
     return rings.length ? { z: f * detail.floorHeight + 0.05, rings, labels } : null;
   }, [unit, detail, selId, shownFloor, floor, typeFilter]);
   const sel = buildings.find((b) => b.id === selId) ?? null;
-  // Đang chọn một tầng: nhãn tòa trên bản đồ đếm căn còn bán của tầng đó (thay vì cả tòa)
+  // Đang chọn một tầng và/hoặc lọc loại căn: nhãn tòa trên bản đồ đếm căn còn bán theo đúng lựa chọn đó (thay vì cả tòa)
   const floorAvail = useMemo<FloorAvail | null>(() => {
-    if (!detail || detail.id !== selId || !floor || floor === ALL) return null;
-    return { id: detail.id, name: floorName(floor, detail.podiumFloors), n: detail.units.filter((u) => u.floor === floor && u.saleStatus === 'available').length, total: detail.units.filter((u) => u.floor === floor).length };
-  }, [detail, selId, floor]);
+    const oneFloor = !!floor && floor !== ALL;
+    if (!detail || detail.id !== selId || (!oneFloor && !typeFilter)) return null;
+    const us = detail.units.filter((u) => (!oneFloor || u.floor === floor) && (!typeFilter || u.unitType === typeFilter));
+    const name = [oneFloor ? floorName(floor!, detail.podiumFloors) : '', typeFilter].filter(Boolean).join(' · ');
+    return { id: detail.id, name, n: us.filter((u) => u.saleStatus === 'available').length, total: us.length };
+  }, [detail, selId, floor, typeFilter]);
 
   return (
     <div className="app hr-app">
@@ -250,7 +253,7 @@ export default function HighrisePage() {
 
 /** Các căn cần tô viền trên mặt sàn 3D (ranh căn quản trị đã vẽ), ở cao độ mặt sàn tầng cắt */
 type UnitMarks = { z: number; rings: [number, number][][]; labels: string[] };
-/** Số căn còn bán của tầng đang chọn (để nhãn tòa trên bản đồ hiện theo tầng) */
+/** Số căn còn bán theo tầng / loại căn đang chọn (để nhãn tòa trên bản đồ hiện đúng lựa chọn) */
 type FloorAvail = { id: string; name: string; n: number; total: number };
 
 function HighriseMap({ buildings, sel, hideLabels, marks, floorAvail, frame, floor, plan, basemap, onSelect, onFloor, floorTip }: {
@@ -396,7 +399,7 @@ function HighriseMap({ buildings, sel, hideLabels, marks, floorAvail, frame, flo
         const t = fa(b);
         // đang chọn một tầng của tòa này → đếm theo tầng
         const count = t ? `${t.name} · ${t.n ? `còn ${t.n} căn` : 'hết căn'}` : `Còn ${b.availableCount} căn`;
-        btn.textContent = list.length > 1 ? (t ? `${chipName(b, list[0].block)} · ${t.name.toLowerCase()}: còn ${t.n}` : chipName(b, list[0].block)) : count;
+        btn.textContent = list.length > 1 ? (t ? `${chipName(b, list[0].block)} · ${t.name}: còn ${t.n}` : chipName(b, list[0].block)) : count;
         btn.title = t ? `${b.name} · ${t.name}: còn ${t.n}/${t.total} căn` : `${b.name} · còn ${b.availableCount}/${b.unitCount} căn`;
         if (b.id === sel?.id) btn.className = 'on';
         btn.onclick = (e) => { e.stopPropagation(); onSelectRef.current(b.id); };
@@ -550,6 +553,7 @@ function FloorPanel({ d, floor, setFloor, unitId, setUnit, typeFilter, setTypeFi
   const types = [...new Set(onFloor.map((u) => u.unitType).filter(Boolean) as string[])].sort((a, b) => (bedroomsOf(a) ?? 9) - (bedroomsOf(b) ?? 9) || a.localeCompare(b));
   const shown = onFloor.filter((u) => (!typeFilter || u.unitType === typeFilter) && (!onlyAvail || u.saleStatus === 'available'));
   const avail = onFloor.filter((u) => u.saleStatus === 'available').length;
+  const typed = typeFilter ? onFloor.filter((u) => u.unitType === typeFilter) : onFloor;
   const ov = all ? overviewFloor(d) : null;
   // Đang xem một căn: mặt bằng tầng của căn đó, ưu tiên ảnh đã chấm vị trí trục căn → đánh dấu căn trên ảnh
   const cur = unitId ? d.units.find((u) => u.id === unitId) ?? null : null;
@@ -602,7 +606,7 @@ function FloorPanel({ d, floor, setFloor, unitId, setUnit, typeFilter, setTypeFi
         <p className="muted small">{all ? 'Tòa này chưa có thông tin căn hộ.' : floor <= d.podiumFloors ? 'Tầng đế thương mại – dịch vụ.' : 'Tầng này chưa có thông tin căn hộ.'}</p>
       ) : (
         <>
-          <div className="hr-floor-sum"><b>Còn {avail} căn</b> <span className="muted">/ {onFloor.length} căn {all ? 'cả tòa' : `tầng ${floor}`}</span></div>
+          <div className="hr-floor-sum"><b>Còn {typeFilter ? `${typed.filter((u) => u.saleStatus === 'available').length} căn ${typeFilter}` : `${avail} căn`}</b> <span className="muted">/ {typed.length} căn{typeFilter ? ` ${typeFilter}` : ''} {all ? 'cả tòa' : `tầng ${floor}`}</span></div>
           <div className="hr-chips" role="group" aria-label="Lọc loại căn">
             <button type="button" className={!typeFilter ? 'on' : ''} onClick={() => setTypeFilter('')}>Tất cả</button>
             {types.map((t) => <button key={t} type="button" className={typeFilter === t ? 'on' : ''} onClick={() => setTypeFilter(t)}>{t}</button>)}

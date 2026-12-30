@@ -15,7 +15,7 @@ test('chấm vị trí trục căn trong quản trị → trang Cao tầng ghim 
   const b = await ok(admin.post(`${P}/admin/highrise`, { data: { projectId: f.projects.pub, code, name: code, floors: 15, podiumFloors: 1 } }), 201);
   await ok(admin.patch(`${P}/admin/highrise/${b.id}`, { data: { footprint: { type: 'Polygon', coordinates: [[[x0, y0], [x0 + 0.0006, y0], [x0 + 0.0006, y0 + 0.0003], [x0, y0 + 0.0003], [x0, y0]]] } } }));
   const rows = [];
-  for (let fl = 2; fl <= 15; fl++) for (let a = 1; a <= 12; a++) rows.push({ floor: String(fl), axis: String(a), unitType: '2 ngủ', areaGross: '68,86', price: '2,8 tỷ', pricePublic: 'Có', saleStatus: 'Đang mở bán' });
+  for (let fl = 2; fl <= 15; fl++) for (let a = 1; a <= 12; a++) rows.push({ floor: String(fl), axis: String(a), unitType: fl === 14 && a >= 2 && a <= 4 ? '1 ngủ' : '2 ngủ', areaGross: '68,86', price: '2,8 tỷ', pricePublic: 'Có', saleStatus: 'Đang mở bán' });
   await ok(admin.post(`${P}/admin/highrise/${b.id}/units/import`, { data: { rows } }));
 
   // ảnh mặt bằng 1200×600: 12 căn, hàng trên trục 01–06, hàng dưới 07–12
@@ -160,6 +160,15 @@ test('chấm vị trí trục căn trong quản trị → trang Cao tầng ghim 
   await p.getByRole('combobox', { name: 'Chọn tầng' }).selectOption('0');
   await expect(pin).toBeHidden();
   await expect(chip).toHaveText('Còn 167 căn');
+  // lọc loại căn → nhãn tòa và dòng tổng đếm theo loại căn (cả tòa, rồi theo tầng)
+  await p.locator('.hr-chips').getByRole('button', { name: '1 ngủ' }).click();
+  await expect(chip).toHaveText('1 ngủ · còn 3 căn');
+  await expect(p.locator('.hr-floor-sum')).toHaveText('Còn 3 căn 1 ngủ / 3 căn 1 ngủ cả tòa');
+  await p.getByRole('combobox', { name: 'Chọn tầng' }).selectOption('14');
+  await expect(chip).toHaveText('Tầng 14 · 1 ngủ · còn 3 căn');
+  await p.locator('.hr-chips').getByRole('button', { name: 'Tất cả' }).click();
+  await expect(chip).toHaveText('Tầng 14 · còn 12 căn');
+  await expect(p.locator('.hr-floor-sum')).toHaveText('Còn 12 căn / 12 căn tầng 14');
   expect(errors).toEqual([]);
   await pub.close();
 
