@@ -94,6 +94,41 @@ export default function AdminContactsPage() {
   );
 }
 
+/** Nội dung gửi đi khi chia sẻ một tin liên hệ (không kèm ghi chú nội bộ). */
+function contactShareText(m: ContactMessage): string {
+  return [
+    `Khách liên hệ: ${m.fullName}`,
+    `SĐT: ${phoneShown(m.phone)}`,
+    m.email ? `Email: ${m.email}` : '',
+    `Dự án quan tâm: ${m.projectName ?? 'Tư vấn chung'}`,
+    m.message ? `Nội dung: ${m.message}` : '',
+    `Gửi lúc: ${fmt(m.createdAt)}`,
+  ].filter(Boolean).join('\n');
+}
+
+/** Chia sẻ tin liên hệ: điện thoại / trình duyệt có bảng chia sẻ → mở bảng đó (Zalo, Messenger…); luôn có nút sao chép. */
+function ShareContact({ m }: { m: ContactMessage }) {
+  const [canShare, setCanShare] = useState(false);
+  const [copied, setCopied] = useState(false);
+  useEffect(() => setCanShare(typeof navigator !== 'undefined' && typeof navigator.share === 'function'), []);
+  const text = contactShareText(m);
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(text); } catch {
+      const t = document.createElement('textarea'); t.value = text; document.body.appendChild(t); t.select(); document.execCommand('copy'); t.remove();
+    }
+    setCopied(true); setTimeout(() => setCopied(false), 2000);
+  };
+  const share = async () => {
+    try { await navigator.share({ title: `Liên hệ: ${m.fullName}`, text }); } catch (e) { if ((e as Error).name !== 'AbortError') await copy(); }
+  };
+  return (
+    <>
+      {canShare && <button type="button" className="btn small" onClick={share}>📤 Chia sẻ</button>}
+      <button type="button" className="btn small" onClick={copy} aria-live="polite">{copied ? '✓ Đã sao chép' : '📋 Sao chép thông tin'}</button>
+    </>
+  );
+}
+
 function ContactDetail({ m, onPatch }: { m: ContactMessage; onPatch: (b: { status?: ContactStatus; note?: string | null }) => Promise<void> }) {
   const [note, setNote] = useState(m.note ?? '');
   const [saving, setSaving] = useState(false);
@@ -118,6 +153,7 @@ function ContactDetail({ m, onPatch }: { m: ContactMessage; onPatch: (b: { statu
         <textarea rows={2} value={note} maxLength={2000} onChange={(e) => setNote(e.target.value)} placeholder="VD: Đã gọi, hẹn xem nhà thứ 7…" />
       </label>
       <div className="row">
+        <ShareContact m={m} />
         {note !== (m.note ?? '') && <button className="btn small" disabled={saving} onClick={() => run({ note: note || null })}>Lưu ghi chú</button>}
         {m.status !== 'done' && <button className="btn small primary" disabled={saving} onClick={() => run({ status: 'done', ...(note !== (m.note ?? '') ? { note: note || null } : {}) })}>✓ Đã liên hệ lại</button>}
         {m.status !== 'new' && <button className="btn small" disabled={saving} onClick={() => run({ status: 'new' })}>Đánh dấu chưa xử lý</button>}
