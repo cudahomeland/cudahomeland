@@ -1283,6 +1283,13 @@ a.ct-item:hover { border-color: var(--accent); transform: translateY(-1px); tran
 .hr-label-chips button { border: 0; background: #f1f5f9; border-radius: 6px; min-width: 26px; padding: 3px 7px; font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; }
 .hr-label-chips button:hover { background: var(--accent-soft); }
 .hr-label-chips button.on { background: var(--accent2); color: #fff; }
+/* điện thoại: nhãn tòa nhỏ gọn, hơi trong để vẫn thấy khối nhà phía sau */
+@media (max-width: 900px) {
+  .hr-label { gap: 2px; }
+  .hr-label-head { font-size: 10px; padding: 2px 6px; border-radius: 6px; background: rgba(15,23,42,.72); box-shadow: 0 1px 4px rgba(0,0,0,.3); }
+  .hr-label-chips { padding: 2px; border-radius: 6px; background: rgba(255,255,255,.88); }
+  .hr-label-chips button { font-size: 10px; padding: 2px 5px; min-width: 20px; border-radius: 4px; }
+}
 .hr-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 13px; margin: 8px 0; }
 .hr-legend i { display: inline-block; width: 11px; height: 11px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
 .hr-matrix-wrap { overflow: auto; max-height: 70vh; border: 1px solid var(--border); border-radius: 10px; }
