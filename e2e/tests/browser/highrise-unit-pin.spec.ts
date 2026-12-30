@@ -36,6 +36,8 @@ test('chấm vị trí trục căn trong quản trị → trang Cao tầng ghim 
   const mb = await ok(admin.post(`${P}/admin/highrise/${b.id}/images`, { multipart: { kind: 'floor', title: 'Mặt bằng tầng 2–15', floorFrom: '2', floorTo: '15', file: { name: 'mb.png', mimeType: 'image/png', buffer: Buffer.from(b64, 'base64') } } }), 201);
   // ảnh phủ đúng ranh tòa (~62 × 31 m)
   await ok(admin.patch(`${P}/admin/highrise-images/${mb.id}`, { data: { placement: { lng: x0 + 0.0003, lat: y0 + 0.00015, width: 62.3, rotation: 0 } } }));
+  const u1311 = (await ok(admin.get(`${P}/admin/highrise/${b.id}`))).units.find((u: { floor: number; axis: string }) => u.floor === 13 && u.axis === '11');
+  await ok(admin.patch(`${P}/admin/highrise-units/${u1311.id}`, { data: { saleStatus: 'sold' } }));
   await ok(admin.patch(`${P}/admin/highrise/${b.id}`, { data: { status: 'published' } }));
 
   // --- quản trị: vẽ ranh trục 01 bằng cách bấm 4 góc, trục 11 bằng cách kéo hình chữ nhật
@@ -91,17 +93,16 @@ test('chấm vị trí trục căn trong quản trị → trang Cao tầng ghim 
   p.on('pageerror', (e) => errors.push(e.message));
   await p.goto(`/cao-tang/du-an-e2e-cong-khai/${code.toLowerCase()}`);
   await expect(p.locator('.hr-labels').first()).toBeVisible();
-  await expect(p.locator('.hr-pin')).toBeHidden();
+  await expect(p.locator('.hr-pin-ring')).toBeHidden();
   await p.locator('.hr-unit', { hasText: ` ${code} 1511` }).click();
   await expect(p.locator('.hr-unit-panel').getByRole('heading', { name: / 1511/ })).toBeVisible();
   // nhãn tòa ẩn khi đang xem căn
   await expect(p.locator('.hr-labels').first()).toBeHidden();
   // ranh căn trên mô hình 3D: chỉ viền 4 góc – không nhãn, không vạch nối, không chấm
-  const pin = p.locator('.hr-pin');
-  await expect(pin).toHaveClass(/ring/);
-  await expect(pin).toBeHidden();
+  const pin = p.locator('.hr-pin-ring');
+  await expect(pin).toHaveAttribute('aria-label', `Vị trí căn ${code} 1511`);
   await expect(pin).toHaveText('');
-  await expect(pin).toHaveAttribute('aria-label', 'Vị trí căn 1511');
+  await expect(pin.locator('g')).toHaveCount(1);
   const ring3d = p.locator('.hr-pin-ring polygon:not(.case)');
   await expect.poll(async () => ((await ring3d.getAttribute('points')) ?? '').trim().split(/\s+/).filter(Boolean).length).toBe(4);
   // ranh trên ảnh mặt bằng bên trái, không nhãn
@@ -133,9 +134,27 @@ test('chấm vị trí trục căn trong quản trị → trang Cao tầng ghim 
   await expect(p.locator('.hr-unit-panel').getByRole('heading', { name: / 1507/ })).toBeVisible();
   await expect(pin).toBeHidden();
   await expect(mark).toHaveCount(0);
+  await expect(p.locator('.hr-labels').first()).toBeHidden();
   // đóng căn → nhãn tòa hiện lại
   await p.locator('.hr-unit-panel').getByRole('button', { name: /Đóng/ }).click();
   await expect(p.locator('.hr-labels').first()).toBeVisible();
+
+  // chọn tầng 12 → mọi căn đang chào bán có ranh (1201, 1211) cùng nhấp nháy trên 3D và trên ảnh mặt bằng
+  await p.getByRole('combobox', { name: 'Chọn tầng' }).selectOption('12');
+  await expect(pin).toHaveAttribute('aria-label', `Vị trí căn ${code} 1201, ${code} 1211`);
+  await expect(pin.locator('g')).toHaveCount(2);
+  for (const g of await pin.locator('g').all()) await expect.poll(async () => ((await g.locator('polygon:not(.case)').getAttribute('points')) ?? '').trim().split(/\s+/).filter(Boolean).length).toBe(4);
+  await expect(p.locator('.hr-floor .hr-plan-ring g')).toHaveCount(2);
+  await p.waitForTimeout(1500);
+  await p.screenshot({ path: 'test-results/unit-pin-floor.png' });
+  // căn đã bán (1311) không nhấp nháy
+  await p.getByRole('combobox', { name: 'Chọn tầng' }).selectOption('13');
+  await expect(pin).toHaveAttribute('aria-label', `Vị trí căn ${code} 1301`);
+  await expect(pin.locator('g')).toHaveCount(1);
+  await expect(p.locator('.hr-floor .hr-plan-ring g')).toHaveCount(1);
+  // Cả tòa → không tô căn nào
+  await p.getByRole('combobox', { name: 'Chọn tầng' }).selectOption('0');
+  await expect(pin).toBeHidden();
   expect(errors).toEqual([]);
   await pub.close();
 
