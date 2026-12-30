@@ -143,6 +143,9 @@ test('chấm vị trí trục căn trong quản trị → trang Cao tầng ghim 
   await p.getByRole('combobox', { name: 'Chọn tầng' }).selectOption('12');
   await expect(pin).toHaveAttribute('aria-label', `Vị trí căn ${code} 1201, ${code} 1211`);
   await expect(pin.locator('g')).toHaveCount(2);
+  // nhãn tòa trên bản đồ đếm căn còn bán theo tầng đang chọn
+  const chip = p.locator('.hr-label-chips button');
+  await expect(chip).toHaveText('Tầng 12 · còn 12 căn');
   for (const g of await pin.locator('g').all()) await expect.poll(async () => ((await g.locator('polygon:not(.case)').getAttribute('points')) ?? '').trim().split(/\s+/).filter(Boolean).length).toBe(4);
   await expect(p.locator('.hr-floor .hr-plan-ring g')).toHaveCount(2);
   await p.waitForTimeout(1500);
@@ -150,11 +153,13 @@ test('chấm vị trí trục căn trong quản trị → trang Cao tầng ghim 
   // căn đã bán (1311) không nhấp nháy
   await p.getByRole('combobox', { name: 'Chọn tầng' }).selectOption('13');
   await expect(pin).toHaveAttribute('aria-label', `Vị trí căn ${code} 1301`);
+  await expect(chip).toHaveText('Tầng 13 · còn 11 căn');
   await expect(pin.locator('g')).toHaveCount(1);
   await expect(p.locator('.hr-floor .hr-plan-ring g')).toHaveCount(1);
   // Cả tòa → không tô căn nào
   await p.getByRole('combobox', { name: 'Chọn tầng' }).selectOption('0');
   await expect(pin).toBeHidden();
+  await expect(chip).toHaveText('Còn 167 căn');
   expect(errors).toEqual([]);
   await pub.close();
 

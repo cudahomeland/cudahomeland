@@ -182,6 +182,11 @@ export default function HighrisePage() {
     return rings.length ? { z: f * detail.floorHeight + 0.05, rings, labels } : null;
   }, [unit, detail, selId, shownFloor, floor, typeFilter]);
   const sel = buildings.find((b) => b.id === selId) ?? null;
+  // Đang chọn một tầng: nhãn tòa trên bản đồ đếm căn còn bán của tầng đó (thay vì cả tòa)
+  const floorAvail = useMemo<FloorAvail | null>(() => {
+    if (!detail || detail.id !== selId || !floor || floor === ALL) return null;
+    return { id: detail.id, name: floorName(floor, detail.podiumFloors), n: detail.units.filter((u) => u.floor === floor && u.saleStatus === 'available').length, total: detail.units.filter((u) => u.floor === floor).length };
+  }, [detail, selId, floor]);
 
   return (
     <div className="app hr-app">
@@ -196,7 +201,7 @@ export default function HighrisePage() {
       </header>
 
       <div ref={mainRef} className={`hr-main${narrow ? ` has-sheet sheet-${sheet.snap}` : ''}${narrow && unit && detail ? ' unit-open' : ''}${hidePanel ? ' panel-hidden' : ''}`}>
-        <HighriseMap buildings={buildings} sel={sel} hideLabels={!!(unit && detail)} marks={unitMarks} frame={`${!!(unit && detail)}|${hidePanel}|${narrow && unit ? unitSnap : ''}`} floor={shownFloor} plan={floorPlan} basemap={basemap} onSelect={selectBuilding}
+        <HighriseMap buildings={buildings} sel={sel} hideLabels={!!(unit && detail)} marks={unitMarks} floorAvail={floorAvail} frame={`${!!(unit && detail)}|${hidePanel}|${narrow && unit ? unitSnap : ''}`} floor={shownFloor} plan={floorPlan} basemap={basemap} onSelect={selectBuilding}
           onFloor={(f) => { setFloor(f); setUnitId(null); setPanelHidden(false); if (sheet.snap === 'peek') openSheet('half'); }}
           floorTip={(f) => { const n = detail?.units.filter((u) => u.floor === f && u.saleStatus === 'available').length ?? 0; return `${detail ? floorName(f, detail.podiumFloors) : `Tầng ${f}`}${n ? ` · còn ${n} căn` : ''} – bấm để xem`; }} />
 
@@ -245,9 +250,11 @@ export default function HighrisePage() {
 
 /** Các căn cần tô viền trên mặt sàn 3D (ranh căn quản trị đã vẽ), ở cao độ mặt sàn tầng cắt */
 type UnitMarks = { z: number; rings: [number, number][][]; labels: string[] };
+/** Số căn còn bán của tầng đang chọn (để nhãn tòa trên bản đồ hiện theo tầng) */
+type FloorAvail = { id: string; name: string; n: number; total: number };
 
-function HighriseMap({ buildings, sel, hideLabels, marks, frame, floor, plan, basemap, onSelect, onFloor, floorTip }: {
-  buildings: HighriseBuilding[]; sel: HighriseBuilding | null; hideLabels: boolean; marks: UnitMarks | null; frame: string; floor: number | null; plan: FloorPlan | null; basemap: Basemap; onSelect: (id: string) => void;
+function HighriseMap({ buildings, sel, hideLabels, marks, floorAvail, frame, floor, plan, basemap, onSelect, onFloor, floorTip }: {
+  buildings: HighriseBuilding[]; sel: HighriseBuilding | null; hideLabels: boolean; marks: UnitMarks | null; floorAvail: FloorAvail | null; frame: string; floor: number | null; plan: FloorPlan | null; basemap: Basemap; onSelect: (id: string) => void;
   onFloor: (f: number) => void; floorTip: (f: number) => string;
 }) {
   const selRef = useRef<string | null>(null);
@@ -373,8 +380,9 @@ function HighriseMap({ buildings, sel, hideLabels, marks, frame, floor, plan, ba
       el.appendChild(head);
       const chips = document.createElement('div');
       chips.className = 'hr-label-chips';
+      const fa = (b: HighriseBuilding) => (floorAvail && floorAvail.id === b.id ? floorAvail : null);
       // tòa lẻ chưa có căn đang bán: chỉ hiện tên tòa (bấm tên để mở), không hiện "Còn 0 căn"
-      if (list.length === 1 && !list[0].availableCount) {
+      if (list.length === 1 && !list[0].availableCount && !fa(list[0])) {
         const b = list[0];
         head.classList.add('click');
         head.setAttribute('role', 'button');
@@ -382,11 +390,14 @@ function HighriseMap({ buildings, sel, hideLabels, marks, frame, floor, plan, ba
         if (b.id === sel?.id) head.classList.add('on');
         head.onclick = (e) => { e.stopPropagation(); onSelectRef.current(b.id); };
       }
-      for (const b of list.length === 1 && !list[0].availableCount ? [] : list) {
+      for (const b of list.length === 1 && !list[0].availableCount && !fa(list[0]) ? [] : list) {
         const btn = document.createElement('button');
         btn.type = 'button';
-        btn.textContent = list.length > 1 ? chipName(b, list[0].block) : `Còn ${b.availableCount} căn`;
-        btn.title = `${b.name} · còn ${b.availableCount}/${b.unitCount} căn`;
+        const t = fa(b);
+        // đang chọn một tầng của tòa này → đếm theo tầng
+        const count = t ? `${t.name} · ${t.n ? `còn ${t.n} căn` : 'hết căn'}` : `Còn ${b.availableCount} căn`;
+        btn.textContent = list.length > 1 ? (t ? `${chipName(b, list[0].block)} · ${t.name.toLowerCase()}: còn ${t.n}` : chipName(b, list[0].block)) : count;
+        btn.title = t ? `${b.name} · ${t.name}: còn ${t.n}/${t.total} căn` : `${b.name} · còn ${b.availableCount}/${b.unitCount} căn`;
         if (b.id === sel?.id) btn.className = 'on';
         btn.onclick = (e) => { e.stopPropagation(); onSelectRef.current(b.id); };
         chips.appendChild(btn);
@@ -403,7 +414,7 @@ function HighriseMap({ buildings, sel, hideLabels, marks, frame, floor, plan, ba
         { padding: { top: 140, bottom: 80, left: window.innerWidth > 900 && !document.querySelector('.hr-main.panel-hidden') ? 420 : 40, right: 60 }, maxZoom: 17.5, pitch: 55, bearing: -20, duration: 0 });
       fitted.current = true;
     }
-  }, [map, buildings, sel, floor, plan]);
+  }, [map, buildings, sel, floor, plan, floorAvail]);
 
   // Bay tới tòa khi chọn; máy tính: đặt tòa vào giữa khoảng trống giữa bảng trái và khung căn bên phải
   const lastSel = useRef<string | null>(null);
