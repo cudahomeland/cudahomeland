@@ -1452,3 +1452,41 @@ a.ct-item:hover { border-color: var(--accent); transform: translateY(-1px); tran
 .hr-plan .hr-plan-ring { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .hr-plan .hr-plan-ring polygon { fill: none; stroke: #ffd400; stroke-width: 1.25; vector-effect: non-scaling-stroke; animation: hr-ring-blink 1s ease-in-out infinite; }
 .hr-plan .hr-plan-ring polygon.case { stroke: #111827; stroke-width: 3; stroke-opacity: .75; fill: rgb(255 212 0 / .18); animation: hr-ring-fill 1s ease-in-out infinite; }
+
+/* ---- Căn hộ 3D (nút "Thiết kế 3D" ở chi tiết căn; dựng trong quản trị) ---- */
+.hr-share-btns { display: flex; flex-direction: column; gap: 6px; flex-shrink: 0; }
+.hr-3d-btn { background: linear-gradient(135deg, #15803d, #16a34a); color: #fff; border: 0; font-weight: 600; box-shadow: 0 2px 8px rgb(22 163 74 / .35); }
+.hr-3d-btn:hover { filter: brightness(1.08); }
+.u3d-dialog { width: min(1200px, calc(100vw - 16px)); height: min(860px, calc(100vh - 16px)); max-width: none; max-height: none; padding: 12px; border: 0; border-radius: 14px; display: flex; flex-direction: column; gap: 8px; }
+.u3d-dialog:not([open]) { display: none; }
+.u3d-dialog::backdrop { background: rgba(15,23,42,.7); }
+.u3d-dialog > header { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.u3d-dialog h2 { margin: 0; font-size: 18px; }
+.u3d-dialog .hr-x { background: #f1f5f9; color: var(--text); }
+.u3d-note { margin: 0; font-size: 12px; color: #64748b; }
+.u3d { position: relative; flex: 1; min-height: 320px; border-radius: 10px; overflow: hidden; background: radial-gradient(ellipse at 50% 35%, #ffffff 0%, #e8eef3 60%, #cfd8e0 100%); }
+.u3d-canvas { position: absolute; inset: 0; touch-action: none; }
+.u3d-canvas canvas { display: block; width: 100% !important; height: 100% !important; cursor: grab; }
+.u3d-canvas canvas:active { cursor: grabbing; }
+.u3d-loading { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; color: #475569; font-size: 14px; pointer-events: none; }
+.u3d-tools { position: absolute; top: 10px; left: 10px; display: flex; flex-wrap: wrap; gap: 6px; }
+.u3d-tools button { padding: 6px 12px; border-radius: 999px; border: 1px solid #cbd5e1; background: rgb(255 255 255 / .92); font: inherit; font-size: 13px; cursor: pointer; box-shadow: 0 1px 4px rgb(0 0 0 / .1); }
+.u3d-tools button.on { background: #15803d; border-color: #15803d; color: #fff; }
+.u3d-hint { position: absolute; left: 0; right: 0; bottom: 8px; margin: 0; text-align: center; font-size: 12px; color: #475569; pointer-events: none; text-shadow: 0 1px 0 #fff; }
+@media (max-width: 640px) {
+  .u3d-dialog { width: 100vw; height: 100dvh; max-height: 100dvh; border-radius: 0; padding: 8px; }
+  .u3d-dialog h2 { font-size: 16px; }
+  .u3d-tools button { padding: 5px 9px; font-size: 12px; }
+}
+/* trình dựng 3D (quản trị) */
+.m3d-bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.m3d-bar label { display: inline-flex; flex-direction: row; align-items: center; gap: 4px; font-weight: 500; }
+.m3d .hr-axpt-img { margin: 0 auto; }
+.m3d-num { width: 70px; padding: 3px 6px; font: inherit; font-size: 13px; }
+.m3d-svg .m3d-ring { fill: rgb(37 99 235 / .12); stroke: #2563eb; stroke-width: 4; vector-effect: non-scaling-stroke; }
+.m3d-svg .m3d-wall { stroke: #dc2626; stroke-width: 4; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.m3d-svg .m3d-live { stroke: #dc2626; stroke-width: 2; stroke-dasharray: 6 4; vector-effect: non-scaling-stroke; }
+.hr-axpt-img.erasing { cursor: not-allowed; }
+.hr-axpt-img.erasing .m3d-wall { stroke: #f97316; }
+.m3d-cursor { position: absolute; width: 14px; height: 14px; margin: -7px 0 0 -7px; border: 2px solid #dc2626; border-radius: 50%; pointer-events: none; background: rgb(255 255 255 / .5); }
+.m3d-len { position: absolute; transform: translate(-50%, -140%); padding: 1px 6px; border-radius: 6px; background: #111827; color: #fff; font: 600 12px/18px system-ui, sans-serif; white-space: nowrap; pointer-events: none; }

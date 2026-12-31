@@ -987,6 +987,16 @@ export interface HighriseImage {
   placement?: ImagePlacement | null;
   /** Vị trí trục căn trên ảnh mặt bằng: {"01": [x, y]} (điểm) hoặc {"01": [[x, y], …]} (ranh căn); x/y tỉ lệ 0..1 theo bề rộng/chiều cao ảnh */
   axisPoints?: Record<string, AxisMark> | null;
+  /** Mô hình 3D căn dựng từ ảnh layout (chỉ ảnh layout) */
+  model3d?: UnitModel3D | null;
+}
+
+/** Căn hộ 3D vẽ trên ảnh layout: ranh sàn + đoạn tường (x, y: 0..1 theo ảnh), diện tích (m²) để quy ảnh ra mét, cao tường (m). */
+export interface UnitModel3D {
+  ring: [number, number][];
+  walls: [[number, number], [number, number]][];
+  area: number;
+  height: number;
 }
 
 /** Vị trí một trục căn trên ảnh mặt bằng: điểm [x, y] hoặc ranh căn [[x, y], …] (x, y: 0..1 từ góc trên trái ảnh) */

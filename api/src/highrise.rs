@@ -45,7 +45,7 @@ const U_COLS: &str = "u.id, u.floor, u.axis, u.code, u.unit_type, u.area_net, u.
 pub const UNIT_WORKFLOW: [&str; 4] = ["draft", "review", "published", "rejected"];
 /// Người đăng căn (Kinh doanh) – hiện tên + SĐT ngoài trang để khách gọi thẳng.
 const U_AGENT: &str = "LEFT JOIN users cu ON cu.id = u.created_by AND cu.is_active = 1 AND cu.role <> 'CUSTOMER'";
-const I_COLS: &str = "i.id, i.kind, i.title, i.floor_from, i.floor_to, i.axes, i.width, i.height, i.sort_order, i.placement, i.axis_points";
+const I_COLS: &str = "i.id, i.kind, i.title, i.floor_from, i.floor_to, i.axes, i.width, i.height, i.sort_order, i.placement, i.axis_points, i.model3d";
 
 fn building_json(r: &Value) -> Value {
     json!({
@@ -92,6 +92,7 @@ fn image_json(r: &Value) -> Value {
         "url": image_url(&r.s("id"), false), "thumbUrl": image_url(&r.s("id"), true),
         "placement": r.j("placement", Value::Null),
         "axisPoints": r.j("axis_points", Value::Null),
+        "model3d": r.j("model3d", Value::Null),
     })
 }
 
@@ -1075,6 +1076,13 @@ pub async fn update_image(c: &mut Ctx, id: &str) -> ApiResult<Response> {
         sets.push("axis_points = ?".into());
         params.push(parse_axis_points(v)?.map(|p| p.to_string()).into());
     }
+    if let Some(v) = b.get("model3d") {
+        if r.s("kind") != "layout" && !v.is_null() {
+            return bad("Chỉ dựng 3D trên ảnh layout căn");
+        }
+        sets.push("model3d = ?".into());
+        params.push(parse_model3d(v)?.map(|p| p.to_string()).into());
+    }
     if let Some(v) = b.get("sortOrder") {
         sets.push("sort_order = ?".into());
         params.push(v.as_i64().unwrap_or(0).clamp(0, 9999).into());
@@ -1148,6 +1156,44 @@ pub fn parse_axis_points(v: &Value) -> ApiResult<Option<Value>> {
     Ok(if out.is_empty() { None } else { Some(Value::Object(out)) })
 }
 
+/// Mô hình 3D căn từ ảnh layout: ranh sàn (3–80 đỉnh), tường (≤ 400 đoạn), diện tích (m², quy ảnh ra mét), cao tường (m).
+/// x, y trong 0..1 theo ảnh. `null` = bỏ mô hình.
+pub fn parse_model3d(v: &Value) -> ApiResult<Option<Value>> {
+    if v.is_null() {
+        return Ok(None);
+    }
+    let err = |m: &str| ApiError::BadRequest(m.to_string());
+    let r4 = |x: f64| (x * 10000.0).round() / 10000.0;
+    let pt = |p: &Value| -> Option<[f64; 2]> {
+        let a = p.as_array()?;
+        let xy: Vec<f64> = a.iter().filter_map(Value::as_f64).collect();
+        (a.len() == 2 && xy.len() == 2 && xy.iter().all(|x| x.is_finite() && (0.0..=1.0).contains(x))).then(|| [r4(xy[0]), r4(xy[1])])
+    };
+    let ring: Vec<[f64; 2]> = v.get("ring").and_then(Value::as_array).and_then(|a| a.iter().map(pt).collect::<Option<_>>())
+        .ok_or_else(|| err("Ranh sàn phải là [[x, y], …] trong khoảng 0..1"))?;
+    if !(3..=80).contains(&ring.len()) {
+        return Err(err("Ranh sàn cần 3–80 góc"));
+    }
+    let walls: Vec<[[f64; 2]; 2]> = match v.get("walls") {
+        None | Some(Value::Null) => vec![],
+        Some(w) => w.as_array().and_then(|a| a.iter().map(|s| {
+            let s = s.as_array().filter(|s| s.len() == 2)?;
+            Some([pt(&s[0])?, pt(&s[1])?])
+        }).collect::<Option<_>>()).ok_or_else(|| err("Tường phải là [[[x1, y1], [x2, y2]], …] trong khoảng 0..1"))?,
+    };
+    if walls.len() > 400 {
+        return Err(err("Tối đa 400 đoạn tường"));
+    }
+    let area = v.get("area").and_then(Value::as_f64).filter(|x| x.is_finite() && (5.0..=2000.0).contains(x))
+        .ok_or_else(|| err("Diện tích căn phải từ 5 đến 2000 m²"))?;
+    let height = match v.get("height") {
+        None | Some(Value::Null) => 2.8,
+        Some(h) => h.as_f64().filter(|x| x.is_finite() && (2.0..=6.0).contains(x)).ok_or_else(|| err("Chiều cao tường phải từ 2 đến 6 m"))?,
+    };
+    let r2 = |x: f64| (x * 100.0).round() / 100.0;
+    Ok(Some(json!({ "ring": ring, "walls": walls, "area": r2(area), "height": r2(height) })))
+}
+
 pub async fn delete_image(c: &mut Ctx, id: &str) -> ApiResult<Response> {
     let u = c.require("property.publish")?;
     let r = load_image(c, &u, id).await?;
@@ -1183,6 +1229,19 @@ mod tests {
         assert_eq!(r["01"].as_array().unwrap().len(), 4);
         assert!(parse_axis_points(&json!({"01": [[0.1, 0.1], [0.3, 0.1]]})).is_err());
         assert!(parse_axis_points(&json!({"01": [[0.1, 0.1], [0.3, 1.1], [0.2, 0.2]]})).is_err());
+    }
+
+    #[test]
+    fn model3d() {
+        assert!(parse_model3d(&Value::Null).unwrap().is_none());
+        let m = parse_model3d(&json!({"ring": [[0.1, 0.1], [0.5, 0.1], [0.5, 0.6]], "walls": [[[0.2, 0.1], [0.2, 0.6]]], "area": 68.864})).unwrap().unwrap();
+        assert_eq!(m["area"], json!(68.86));
+        assert_eq!(m["height"], json!(2.8));
+        assert_eq!(m["walls"].as_array().unwrap().len(), 1);
+        assert!(parse_model3d(&json!({"ring": [[0.1, 0.1], [0.5, 0.1]], "area": 60})).is_err());
+        assert!(parse_model3d(&json!({"ring": [[0.1, 0.1], [0.5, 0.1], [0.5, 0.6]], "area": 1})).is_err());
+        assert!(parse_model3d(&json!({"ring": [[0.1, 0.1], [0.5, 0.1], [0.5, 0.6]], "walls": [[[0.2, 0.1]]], "area": 60})).is_err());
+        assert!(parse_model3d(&json!({"ring": [[0.1, 0.1], [0.5, 0.1], [0.5, 0.6]], "area": 60, "height": 9})).is_err());
     }
 
     #[test]

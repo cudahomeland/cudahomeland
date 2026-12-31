@@ -15,6 +15,7 @@ import { axesOf, floorName, fmtM2, fmtUnitPrice, normAxis, readUnitFile, UNIT_ST
 import { formatArea, ringAreaM2, ringFromBoundary, useBoundaryDraw } from '@/components/useBoundaryDraw';
 import { useAuth, useCan } from '../../auth-context';
 import { Dialog } from '../../password-dialogs';
+import { Model3DDialog } from '../Model3DDialog';
 
 type ImportResult = { created: number; updated: number; removed: number; errors: { line: number; message: string }[] };
 
@@ -658,6 +659,7 @@ function UnitDesign({ u, b, busy, act }: { u: HighriseUnit; b: HighriseBuildingD
   const [file, setFile] = useState<File | null>(null);
   const [allFloors, setAllFloors] = useState(true);
   const cur = layoutsFor(b.images, u);
+  const [model, setModel] = useState<HighriseImage | null>(null);
   const send = () => act(async () => {
     if (!file) throw new Error('Chưa chọn ảnh.');
     const fd = new FormData();
@@ -680,9 +682,11 @@ function UnitDesign({ u, b, busy, act }: { u: HighriseUnit; b: HighriseBuildingD
         <div key={i.id} className="hr-design-item">
           <a href={i.url} target="_blank" rel="noreferrer"><img src={i.thumbUrl} alt={i.title ?? ''} /></a>
           <span className="small">{i.title || 'Thiết kế căn'}<br /><span className="muted">{i.floorFrom == null ? `Mọi tầng · trục ${i.axes.join(', ')}` : floorRange(i)}</span></span>
+          <button type="button" className="btn small" disabled={busy} onClick={() => setModel(i)}>🧊 {i.model3d ? 'Sửa 3D' : 'Dựng 3D'}</button>
           <button type="button" className="btn small danger" disabled={busy} onClick={() => remove(i)}>Xoá</button>
         </div>
       ))}
+      {model && <Model3DDialog i={model} defaultArea={layoutArea(model, b)} label={model.title || `trục ${u.axis}`} onClose={() => setModel(null)} run={(fn) => act(async () => (await fn()) || 'Đã lưu.')} />}
       <label>{cur.length ? 'Thêm ảnh khác' : 'Chọn ảnh (JPG, PNG, WebP)'}<input type="file" accept="image/jpeg,image/png,image/webp" onChange={(e) => setFile(e.target.files?.[0] ?? null)} /></label>
       <label className="row small" style={{ gap: 6 }}><input type="checkbox" checked={allFloors} onChange={(e) => setAllFloors(e.target.checked)} /> Dùng cho mọi tầng trục {u.axis} (căn cùng thiết kế)</label>
       <button type="button" className="btn small primary" disabled={!file || busy} onClick={send}>{busy ? 'Đang tải…' : 'Tải ảnh thiết kế'}</button>
@@ -756,6 +760,7 @@ function ImagesCard({ b, canEdit, run }: { b: HighriseBuildingDetail; canEdit: b
 function ImageTile({ i, b, canEdit, run }: { i: HighriseImage; b: HighriseBuildingDetail; canEdit: boolean; run: (fn: () => Promise<string | void>) => void }) {
   const [edit, setEdit] = useState(false);
   const [pointing, setPointing] = useState(false);
+  const [modeling, setModeling] = useState(false);
   const axes = i.kind === 'floor' ? planAxes(i, b) : [];
   const rings = axisRings(i.axisPoints);
   const placed = axes.filter((a) => rings[a]).length;
@@ -768,10 +773,12 @@ function ImageTile({ i, b, canEdit, run }: { i: HighriseImage; b: HighriseBuildi
         <figcaption>
           <b>{i.title || (i.kind === 'floor' ? 'Mặt bằng' : 'Layout')}</b>
           <small>{range}{i.kind === 'layout' ? ` · trục ${i.axes.join(', ')}` : ''}</small>
+          {i.kind === 'layout' && <small className={i.model3d ? 'hr-axpt-done' : 'muted'}>{i.model3d ? `3D: ${i.model3d.walls.length} đoạn tường` : 'Chưa dựng 3D'}</small>}
           {i.kind === 'floor' && axes.length > 0 && <small className={placed < axes.length ? 'hr-axpt-todo' : 'hr-axpt-done'}>Ranh căn: {placed}/{axes.length} trục</small>}
           {canEdit && (
             <span className="row" style={{ gap: 6 }}>
               {i.kind === 'floor' && <button className="link" onClick={() => setPointing(true)}>Vẽ ranh căn</button>}
+              {i.kind === 'layout' && <button className="link" onClick={() => setModeling(true)}>{i.model3d ? 'Sửa 3D' : 'Dựng 3D'}</button>}
               <button className="link" onClick={() => setEdit(true)}>Sửa</button>
               <button className="link danger" onClick={() => confirm('Xoá ảnh này?') && run(async () => { await api(`/admin/highrise-images/${i.id}`, { method: 'DELETE' }); return 'Đã xoá ảnh.'; })}>Xoá</button>
             </span>
@@ -788,9 +795,16 @@ function ImageTile({ i, b, canEdit, run }: { i: HighriseImage; b: HighriseBuildi
           <span className="row" style={{ gap: 6 }}><button className="btn small primary">Lưu</button><button type="button" className="btn small" onClick={() => setEdit(false)}>Huỷ</button></span>
         </form>
       )}
+      {modeling && <Model3DDialog i={i} defaultArea={layoutArea(i, b)} label={i.title || `trục ${i.axes.join(', ')}`} onClose={() => setModeling(false)} run={run} />}
       {pointing && <AxisPointsDialog i={i} axes={axes} onClose={() => setPointing(false)} run={run} />}
     </figure>
   );
+}
+
+/** Diện tích gợi ý cho mô hình 3D: DT tim tường (hoặc thông thủy) của căn đầu tiên thuộc trục của ảnh layout. */
+function layoutArea(i: HighriseImage, b: HighriseBuildingDetail): number | null {
+  const u = b.units.find((x) => i.axes.includes(x.axis) && (x.areaGross ?? x.areaNet) && (i.floorFrom == null || x.floor >= i.floorFrom) && (i.floorTo == null || x.floor <= i.floorTo));
+  return u ? u.areaGross ?? u.areaNet : null;
 }
 
 /** Trục căn của các tầng mà ảnh mặt bằng áp dụng (theo căn đã nhập), cộng các trục đã chấm sẵn. */

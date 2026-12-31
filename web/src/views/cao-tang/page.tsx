@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import maplibregl, { type GeoJSONSource, type Map as MlMap } from 'maplibre-gl';
 import { LocateControl } from '@/lib/locate';
 import { HighriseLayer, placementPoint, siteFeatures, type FloorPlan } from '@/lib/highrise3d';
@@ -14,6 +14,8 @@ import { ConsultCard } from '@/components/ConsultCard';
 import { AgentBox } from '@/components/AgentContact';
 import NavDial from '@/components/NavDial';
 import { useBottomSheet } from '@/components/useBottomSheet';
+
+const Unit3DDialog = lazy(() => import('@/components/Unit3DViewer'));
 
 const API = process.env.NEXT_PUBLIC_API_URL || '/api/v1';
 const EMPTY = { type: 'FeatureCollection', features: [] } as const;
@@ -658,6 +660,8 @@ function UnitPanel({ d, u, sheetIn, onSnap, onClose, onZoom }: {
   const us = useBottomSheet(!!sheetIn, sheetIn ?? noRef, ref, { varName: '--unit-h', peek, half: 0.42, full: 0.8, initial: 'full', scroller: bodyRef });
   useEffect(() => { onSnap(us.snap); }, [us.snap]); // eslint-disable-line react-hooks/exhaustive-deps
   const layouts = layoutsFor(d.images, u);
+  const model = layouts.find((i) => i.model3d);
+  const [show3d, setShow3d] = useState(false);
   // đơn giá = tổng giá ÷ DT tim tường
   const perM2 = u.price && u.areaGross ? u.price / u.areaGross : null;
   const [copied, setCopied] = useState(false);
@@ -695,7 +699,10 @@ function UnitPanel({ d, u, sheetIn, onSnap, onClose, onZoom }: {
         {u.agent && <AgentBox agent={u.agent} onNote={setAgentNote} />}
         {agentNote && <p className="muted small" role="status">{agentNote}</p>}
         <div className="hr-share-row">
-          <button type="button" className="btn small ghost hr-share" onClick={share}>{copied ? '✓ Đã sao chép link' : '🔗 Chia sẻ căn này'}</button>
+          <div className="hr-share-btns">
+            <button type="button" className="btn small ghost hr-share" onClick={share}>{copied ? '✓ Đã sao chép link' : '🔗 Chia sẻ căn này'}</button>
+            {model && <button type="button" className="btn small hr-3d-btn" onClick={() => setShow3d(true)}>🧊 Thiết kế 3D</button>}
+          </div>
           <p className="hr-warn" role="note"><b>Lưu ý:</b> Thông tin căn hộ có thể chưa chính xác về vị trí thực tế cần được xác nhận lại trước khi giao dịch.</p>
         </div>
         {layouts.length > 0 && (
@@ -708,6 +715,12 @@ function UnitPanel({ d, u, sheetIn, onSnap, onClose, onZoom }: {
               </button>
             ))}
           </div>
+        )}
+        {show3d && model?.model3d && (
+          <Suspense fallback={null}>
+            <Unit3DDialog title={`Thiết kế 3D – căn ${u.code}`} model={model.model3d} imageUrl={model.url} imageSize={model.width && model.height ? [model.width, model.height] : null}
+              note="Mô hình minh hoạ dựng từ bản vẽ thiết kế, kích thước gần đúng; nội thất theo bản vẽ trên sàn." onClose={() => setShow3d(false)} />
+          </Suspense>
         )}
         <ConsultCard key={u.id} projects={[{ id: d.projectId, name: d.projectName }]} articleTitle={u.code}
           title="Nhận tư vấn căn này" lead={`Để lại SĐT nhận báo giá căn ${u.code}`}
