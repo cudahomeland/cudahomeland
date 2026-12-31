@@ -2,7 +2,8 @@
 
 import maplibregl, { GeoJSONSource, ImageSource, Map as MlMap } from 'maplibre-gl';
 import { useEffect, useRef, useState } from 'react';
-import type { BBox, ControlPoint, GeoJsonFeatureCollection, GeoJsonGeometry } from '@/shared/types';
+import type { BBox, ControlPoint, GeoJsonFeatureCollection, GeoJsonGeometry, ImagePlacement } from '@/shared/types';
+import { Local, placementCorners } from '@/lib/placement';
 import { applyBasemap, baseStyle, Basemap, LABEL_FONT } from '@/lib/imagery';
 
 type XY = [number, number];
@@ -27,6 +28,8 @@ interface Props {
   onPick: (p: XY) => void;
   onSelect?: (id: string) => void;
   fitTo: { bbox: BBox; key: number } | null;
+  /** Đặt ảnh bằng tay: tay nắm ✥ (dời) ở tâm và ↻ (xoay + phóng) ở góc phải-trên ảnh */
+  place?: { pl: ImagePlacement; aspect: number; onChange: (pl: ImagePlacement) => void } | null;
 }
 
 /** Khung bản đồ vệ tinh của màn hình căn chỉnh. */
@@ -150,6 +153,44 @@ export default function GeorefMap(p: Props) {
   useEffect(() => {
     if (map.current) map.current.getCanvas().style.cursor = p.picking ? 'crosshair' : '';
   }, [p.picking, ready]);
+
+  // Tay nắm đặt ảnh (giống mục Cao tầng)
+  const handles = useRef<{ move: maplibregl.Marker; corner: maplibregl.Marker; dragging: boolean } | null>(null);
+  const placing = !!p.place;
+  const aspect = p.place?.aspect ?? 1;
+  useEffect(() => {
+    const m = map.current;
+    if (!m || !ready || !placing) return;
+    const cur = () => cb.current.place!;
+    const mk = (cls: string, text: string, title: string) => { const el = document.createElement('div'); el.className = `hr-ov-handle ${cls}`; el.textContent = text; el.title = title; el.setAttribute('aria-label', title); return el; };
+    const pl0 = cur().pl;
+    const move = new maplibregl.Marker({ element: mk('move', '✥', 'Kéo để dời ảnh'), draggable: true }).setLngLat([pl0.lng, pl0.lat]).addTo(m);
+    const corner = new maplibregl.Marker({ element: mk('rot', '↻', 'Kéo để xoay và phóng to / thu nhỏ ảnh'), draggable: true }).setLngLat(placementCorners(pl0, aspect)[1] as XY).addTo(m);
+    const hs = { move, corner, dragging: false };
+    handles.current = hs;
+    for (const k of [move, corner]) { k.on('dragstart', () => { hs.dragging = true; }); k.on('dragend', () => { hs.dragging = false; }); }
+    move.on('drag', () => {
+      const c = cur(); const ll = move.getLngLat();
+      const next = { ...c.pl, lng: +ll.lng.toFixed(8), lat: +ll.lat.toFixed(8) };
+      c.onChange(next); corner.setLngLat(placementCorners(next, aspect)[1] as XY);
+    });
+    corner.on('drag', () => {
+      const c = cur(); const ll = corner.getLngLat();
+      const [dx, dy] = new Local([c.pl.lng, c.pl.lat]).toM([ll.lng, ll.lat]);
+      const width = Math.max(1, (2 * Math.hypot(dx, dy)) / Math.sqrt(1 + aspect * aspect));
+      const rot = -((Math.atan2(dy, dx) - Math.atan(aspect)) * 180) / Math.PI;
+      c.onChange({ ...c.pl, width: Math.round(width * 100) / 100, rotation: Math.round((((rot % 360) + 360) % 360) * 100) / 100 });
+    });
+    corner.on('dragend', () => corner.setLngLat(placementCorners(cur().pl, aspect)[1] as XY));
+    return () => { move.remove(); corner.remove(); handles.current = null; };
+  }, [ready, placing, aspect]);
+  // gõ số xoay / bề rộng → đưa tay nắm về đúng chỗ
+  useEffect(() => {
+    const h = handles.current;
+    if (!h || h.dragging || !p.place) return;
+    h.move.setLngLat([p.place.pl.lng, p.place.pl.lat]);
+    h.corner.setLngLat(placementCorners(p.place.pl, aspect)[1] as XY);
+  }, [p.place, aspect]);
 
   return <div ref={ref} className="georef-map" />;
 }

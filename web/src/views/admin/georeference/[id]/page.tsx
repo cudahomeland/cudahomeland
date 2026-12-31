@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type {
-  AdminProject, BBox, ControlPoint, GeoJsonFeatureCollection, GeoJsonGeometry, GeorefJob, GeorefOptions, MapFile,
+  AdminProject, BBox, ImagePlacement, ControlPoint, GeoJsonFeatureCollection, GeoJsonGeometry, GeorefJob, GeorefOptions, MapFile,
   SourceCrs, TransformType,
 } from '@/shared/types';
 import { VISIBILITIES } from '@/shared/types';
@@ -13,6 +13,7 @@ import {
   computeGeoref, describeCrs, imageCorners, makeSourceToLngLat, MIN_POINTS, transformGeometry, VN2000_TOWGS84, XY,
 } from '@/shared/map-core/georef';
 import { api, GEOREF_STATUS_LABEL, VISIBILITY_LABEL } from '@/lib/api';
+import { Local, placementCorners } from '@/lib/placement';
 import type { Basemap } from '@/lib/imagery';
 import { useCan } from '../../auth-context';
 
@@ -83,6 +84,8 @@ export default function GeorefEditorPage() {
   const [previewOpacity, setPreviewOpacity] = useState(0.7);
   const [basemap, setBasemap] = useState<Basemap>('satellite');
   const [fitTo, setFitTo] = useState<{ bbox: BBox; key: number } | null>(null);
+  // Đặt ảnh bằng tay (kéo ✥ dời, kéo ↻ xoay + phóng, gõ số) – như mục Cao tầng; Áp dụng → 4 điểm góc ảnh, phép đồng dạng
+  const [placing, setPlacing] = useState<ImagePlacement | null>(null);
 
   const applyJob = useCallback((j: GeorefJob) => {
     setJob(j);
@@ -136,7 +139,9 @@ export default function GeorefEditorPage() {
   }, [result, crs, kind]);
   const predicted = useMemo(() => (toLngLat ? Object.fromEntries(points.map((p) => [p.id, toLngLat(p.src)])) : undefined), [toLngLat, points]);
 
+  const aspect = m?.width && m?.height ? m.height / m.width : 1;
   const overlay = useMemo(() => {
+    if (placing && file) return { kind: 'image' as const, url: `${API}/admin/files/${file.id}/preview`, corners: placementCorners(placing, aspect) as XY[], opacity: previewOpacity };
     if (!showPreview || !toLngLat || !file || !result?.params) return null;
     if (kind === 'image') {
       return { kind: 'image' as const, url: `${API}/admin/files/${file.id}/preview`, corners: imageCorners(result.params, m!.width!, m!.height!), opacity: previewOpacity };
@@ -147,7 +152,48 @@ export default function GeorefEditorPage() {
       kind: 'vector' as const, color: options.color ?? '#e11d48', opacity: previewOpacity,
       data: { type: 'FeatureCollection' as const, features: feats.map((f) => ({ ...f, geometry: transformGeometry(f.geometry!, toLngLat) })) },
     };
-  }, [showPreview, toLngLat, file, result, kind, m, cad, included, options.color, previewOpacity]);
+  }, [placing, aspect, showPreview, toLngLat, file, result, kind, m, cad, included, options.color, previewOpacity]);
+
+  /** Bắt đầu đặt ảnh: lấy theo căn chỉnh hiện có, chưa có thì đặt giữa ranh dự án / vị trí dự án, rộng bằng ranh. */
+  function startPlacing() {
+    setModeSafe('view');
+    let pl: ImagePlacement | null = null;
+    if (result?.ok && result.params && m?.width && m?.height) {
+      const [tl, tr, br, bl] = imageCorners(result.params, m.width, m.height);
+      const c: XY = [(tl[0] + tr[0] + br[0] + bl[0]) / 4, (tl[1] + tr[1] + br[1] + bl[1]) / 4];
+      const L = new Local(c);
+      const [ax, ay] = L.toM(tl); const [bx, by] = L.toM(tr);
+      const rot = (Math.atan2(-(by - ay), bx - ax) * 180) / Math.PI;
+      pl = { lng: c[0], lat: c[1], width: Math.round(Math.hypot(bx - ax, by - ay) * 100) / 100, rotation: Math.round((((rot % 360) + 360) % 360) * 100) / 100 };
+    } else {
+      const box = geomBBox(boundary) ?? (project?.location ? [project.location[0], project.location[1], project.location[0], project.location[1]] as BBox : null);
+      const c: XY = box ? [(box[0] + box[2]) / 2, (box[1] + box[3]) / 2] : [105.85, 21.03];
+      const wM = box && box[2] > box[0] ? new Local(c).toM([box[2], c[1]])[0] * 2 : 500;
+      pl = { lng: c[0], lat: c[1], width: Math.round(Math.max(50, wM)), rotation: 0 };
+    }
+    setPlacing(pl);
+    const corners = placementCorners(pl, aspect) as XY[];
+    const b = bboxOf(corners);
+    if (b) setFitTo({ bbox: b, key: Date.now() });
+  }
+  /** Áp dụng vị trí ảnh: thay các điểm khống chế bằng 4 góc ảnh (hoàn tác được), dùng phép đồng dạng. */
+  function applyPlacing() {
+    if (!placing || !m?.width || !m?.height) return;
+    if (points.length && !confirm(`Thay ${points.length} điểm khống chế hiện có bằng 4 điểm ở 4 góc ảnh theo vị trí vừa đặt? (Có thể Hoàn tác.)`)) return;
+    const W = m.width, H = m.height;
+    const dst = placementCorners(placing, aspect) as XY[];
+    const src: XY[] = [[0, 0], [W, 0], [W, H], [0, H]];
+    commit(src.map((q, i) => ({ id: String.fromCharCode(65 + i), src: q, dst: [Number(dst[i][0].toFixed(8)), Number(dst[i][1].toFixed(8))] as XY, enabled: true })));
+    setTransform('similarity');
+    setSelected(null);
+    setPlacing(null);
+    setShowPreview(true);
+    setNotice('Đã đặt ảnh theo 4 góc (phép đồng dạng – ảnh giữ nguyên hình dạng). Có thể thêm điểm để tinh chỉnh, rồi bấm Lưu nháp.');
+  }
+  const setPlaceNum = (k: 'width' | 'rotation') => (e: React.ChangeEvent<HTMLInputElement>) => {
+    const n = Number(e.target.value.replace(',', '.'));
+    if (Number.isFinite(n) && placing) setPlacing({ ...placing, [k]: k === 'width' ? Math.max(1, n) : n });
+  };
 
   // ---- Chỉnh sửa điểm (có undo/redo) ----
   function commit(next: ControlPoint[]) {
@@ -275,10 +321,23 @@ export default function GeorefEditorPage() {
       {/* Thanh công cụ */}
       {editable && (
         <div className="georef-tools">
-          <button className={`btn small ${mode === 'add' ? 'primary' : ''}`} onClick={() => setModeSafe(mode === 'add' ? 'view' : 'add')}>＋ Thêm cặp điểm</button>
+          {kind === 'image' && !placing && <button className="btn small" onClick={startPlacing} title="Kéo thả, xoay, phóng ảnh trực tiếp trên bản đồ vệ tinh">🖼 Đặt ảnh lên bản đồ</button>}
+          <button className={`btn small ${mode === 'add' ? 'primary' : ''}`} disabled={!!placing} onClick={() => setModeSafe(mode === 'add' ? 'view' : 'add')}>＋ Thêm cặp điểm</button>
           <button className="btn small" disabled={!selected} onClick={() => setModeSafe('move-src')}>Đặt lại trên bản vẽ</button>
           <button className="btn small" disabled={!selected} onClick={() => setModeSafe('move-dst')}>Đặt lại trên bản đồ</button>
           <button className="btn small danger" disabled={!selected} onClick={() => { commit(points.filter((p) => p.id !== selected)); setSelected(null); }}>Xoá điểm</button>
+        </div>
+      )}
+
+      {placing && (
+        <div className="georef-tools georef-place" role="group" aria-label="Đặt ảnh lên bản đồ">
+          <b>🖼 Đặt ảnh</b>
+          <label className="inline">Xoay (°)<input type="number" step="0.1" value={placing.rotation} onChange={setPlaceNum('rotation')} aria-label="Góc xoay ảnh" /></label>
+          <label className="inline">Rộng (m)<input type="number" step="0.5" min="1" value={placing.width} onChange={setPlaceNum('width')} aria-label="Bề rộng ảnh" /></label>
+          <label className="inline">Độ đậm<input type="range" min="0.1" max="1" step="0.05" value={previewOpacity} onChange={(e) => setPreviewOpacity(Number(e.target.value))} aria-label="Độ đậm ảnh" /><span className="muted small">{Math.round(previewOpacity * 100)}%</span></label>
+          <button className="btn small primary" onClick={applyPlacing}>Áp dụng vị trí</button>
+          <button className="btn small" onClick={() => setPlacing(null)}>Huỷ</button>
+          <span className="muted small" style={{ flexBasis: '100%' }}>Kéo <b>✥</b> (giữa ảnh) để dời, kéo <b>↻</b> (góc phải-trên) để xoay và phóng to / thu nhỏ cho khớp ảnh vệ tinh; gõ số để chỉnh nhỏ. Kéo thanh Độ đậm để nhìn xuyên ảnh. Khớp xong bấm <b>Áp dụng vị trí</b>.</span>
         </div>
       )}
 
@@ -305,7 +364,8 @@ export default function GeorefEditorPage() {
           <GeorefMap
             basemap={basemap} boundary={boundary} points={points} predicted={predicted} pending={pendingDst}
             selectedId={selected} outliers={outliers} overlay={overlay}
-            picking={mode === 'add' || mode === 'move-dst'} onPick={pickDst} onSelect={setSelected} fitTo={fitTo}
+            picking={!placing && (mode === 'add' || mode === 'move-dst')} onPick={pickDst} onSelect={setSelected} fitTo={fitTo}
+            place={placing ? { pl: placing, aspect, onChange: setPlacing } : null}
           />
         </div>
       </div>
