@@ -1184,6 +1184,18 @@ pub fn parse_model3d(v: &Value) -> ApiResult<Option<Value>> {
     if walls.len() > 400 {
         return Err(err("Tối đa 400 đoạn tường"));
     }
+    // khối tường đặc (vùng tô kín): đa giác 3–60 đỉnh
+    let solids: Vec<Vec<[f64; 2]>> = match v.get("solids") {
+        None | Some(Value::Null) => vec![],
+        Some(w) => w.as_array().and_then(|a| a.iter().map(|p| {
+            let pts: Vec<[f64; 2]> = p.as_array()?.iter().map(pt).collect::<Option<_>>()?;
+            (3..=60).contains(&pts.len()).then_some(pts)
+        }).collect::<Option<_>>()).ok_or_else(|| err("Khối tường phải là [[[x, y], …], …] mỗi khối 3–60 góc trong khoảng 0..1"))?,
+    };
+    if solids.len() > 300 {
+        return Err(err("Tối đa 300 khối tường"));
+    }
+    let outer = v.get("outer").and_then(Value::as_bool).unwrap_or(true);
     let area = v.get("area").and_then(Value::as_f64).filter(|x| x.is_finite() && (5.0..=2000.0).contains(x))
         .ok_or_else(|| err("Diện tích căn phải từ 5 đến 2000 m²"))?;
     let height = match v.get("height") {
@@ -1191,7 +1203,7 @@ pub fn parse_model3d(v: &Value) -> ApiResult<Option<Value>> {
         Some(h) => h.as_f64().filter(|x| x.is_finite() && (2.0..=6.0).contains(x)).ok_or_else(|| err("Chiều cao tường phải từ 2 đến 6 m"))?,
     };
     let r2 = |x: f64| (x * 100.0).round() / 100.0;
-    Ok(Some(json!({ "ring": ring, "walls": walls, "area": r2(area), "height": r2(height) })))
+    Ok(Some(json!({ "ring": ring, "walls": walls, "solids": solids, "outer": outer, "area": r2(area), "height": r2(height) })))
 }
 
 pub async fn delete_image(c: &mut Ctx, id: &str) -> ApiResult<Response> {
@@ -1238,6 +1250,12 @@ mod tests {
         assert_eq!(m["area"], json!(68.86));
         assert_eq!(m["height"], json!(2.8));
         assert_eq!(m["walls"].as_array().unwrap().len(), 1);
+        assert_eq!(m["outer"], json!(true));
+        assert_eq!(m["solids"], json!([]));
+        let m = parse_model3d(&json!({"ring": [[0.1, 0.1], [0.5, 0.1], [0.5, 0.6]], "solids": [[[0.1, 0.1], [0.5, 0.1], [0.5, 0.12], [0.1, 0.12]]], "outer": false, "area": 60})).unwrap().unwrap();
+        assert_eq!(m["solids"].as_array().unwrap().len(), 1);
+        assert_eq!(m["outer"], json!(false));
+        assert!(parse_model3d(&json!({"ring": [[0.1, 0.1], [0.5, 0.1], [0.5, 0.6]], "solids": [[[0.1, 0.1], [0.5, 0.1]]], "area": 60})).is_err());
         assert!(parse_model3d(&json!({"ring": [[0.1, 0.1], [0.5, 0.1]], "area": 60})).is_err());
         assert!(parse_model3d(&json!({"ring": [[0.1, 0.1], [0.5, 0.1], [0.5, 0.6]], "area": 1})).is_err());
         assert!(parse_model3d(&json!({"ring": [[0.1, 0.1], [0.5, 0.1], [0.5, 0.6]], "walls": [[[0.2, 0.1]]], "area": 60})).is_err());

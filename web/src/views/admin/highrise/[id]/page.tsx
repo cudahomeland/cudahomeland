@@ -773,7 +773,7 @@ function ImageTile({ i, b, canEdit, run }: { i: HighriseImage; b: HighriseBuildi
         <figcaption>
           <b>{i.title || (i.kind === 'floor' ? 'Mặt bằng' : 'Layout')}</b>
           <small>{range}{i.kind === 'layout' ? ` · trục ${i.axes.join(', ')}` : ''}</small>
-          {i.kind === 'layout' && <small className={i.model3d ? 'hr-axpt-done' : 'muted'}>{i.model3d ? `3D: ${i.model3d.walls.length} đoạn tường` : 'Chưa dựng 3D'}</small>}
+          {i.kind === 'layout' && <small className={i.model3d ? 'hr-axpt-done' : 'muted'}>{i.model3d ? `3D: ${i.model3d.walls.length} nét tường${i.model3d.solids?.length ? ` · ${i.model3d.solids.length} khối` : ''}` : 'Chưa dựng 3D'}</small>}
           {i.kind === 'floor' && axes.length > 0 && <small className={placed < axes.length ? 'hr-axpt-todo' : 'hr-axpt-done'}>Ranh căn: {placed}/{axes.length} trục</small>}
           {canEdit && (
             <span className="row" style={{ gap: 6 }}>

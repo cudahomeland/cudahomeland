@@ -53,8 +53,19 @@ function buildScene(scene: THREE.Scene, m: UnitModel3D, tex: THREE.Texture | nul
     mesh.receiveShadow = true;
     group.add(mesh);
   };
-  ring.forEach((p, i) => wall(p, ring[(i + 1) % ring.length], OUTER, outerSide));
+  if (m.outer !== false) ring.forEach((p, i) => wall(p, ring[(i + 1) % ring.length], OUTER, outerSide));
   for (const [a, b] of m.walls) wall(f.toM(a), f.toM(b), INNER, side);
+  // khối tường đặc: đùn đa giác lên cao H (mặt trên sẫm như mặt cắt)
+  for (const so of m.solids ?? []) {
+    let pts = so.map(f.toM);
+    if (polyArea(pts) < 0) pts = [...pts].reverse();
+    const g = new THREE.ExtrudeGeometry(new THREE.Shape(pts.map(([x, z]) => new THREE.Vector2(x, -z))), { depth: H, bevelEnabled: false });
+    const mesh = new THREE.Mesh(g, [cap, outerSide]);
+    mesh.rotation.x = -Math.PI / 2;
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    group.add(mesh);
+  }
   scene.add(group);
   const radius = Math.hypot(f.size[0], f.size[1]) / 2;
   return { group, radius };

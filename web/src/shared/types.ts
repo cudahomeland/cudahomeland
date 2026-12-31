@@ -995,6 +995,10 @@ export interface HighriseImage {
 export interface UnitModel3D {
   ring: [number, number][];
   walls: [[number, number], [number, number]][];
+  /** Khối tường đặc (vùng tô kín trên ảnh) */
+  solids?: [number, number][][];
+  /** Dựng tường bao theo ranh sàn (mặc định có) */
+  outer?: boolean;
   area: number;
   height: number;
 }

@@ -7,14 +7,16 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { HighriseImage, UnitModel3D } from '@/shared/types';
 import { api } from '@/lib/api';
-import { modelFrame, type XY } from '@/lib/unit3d';
+import { distToPoly, modelFrame, pointInPoly, simplify, thickness, wallFaces, type XY } from '@/lib/unit3d';
 import { Dialog } from '../password-dialogs';
 
 const Unit3DDialog = lazy(() => import('@/components/Unit3DViewer'));
 
-type Tool = 'ring' | 'wall' | 'erase';
+type Tool = 'ring' | 'wall' | 'solid' | 'fill' | 'erase';
 type Wall = [XY, XY];
-type Snap = { ring: XY[] | null; walls: Wall[] };
+type Snap = { ring: XY[] | null; walls: Wall[]; solids: XY[][] };
+/** vùng kín hẹp hơn mức này (m) coi là tường bị vẽ viền → tô đặc */
+const THIN_M = 0.45;
 
 const SNAP_PX = 10;
 const r4 = (p: XY): XY => [Math.round(p[0] * 1e4) / 1e4, Math.round(p[1] * 1e4) / 1e4];
@@ -33,7 +35,9 @@ export function Model3DDialog({ i, defaultArea, label, onClose, run }: {
   run: (fn: () => Promise<string | void>) => void;
 }) {
   const m0 = i.model3d ?? null;
-  const [cur, setCur] = useState<Snap>(() => ({ ring: m0?.ring ?? null, walls: m0?.walls ?? [] }));
+  const [cur, setCur] = useState<Snap>(() => ({ ring: m0?.ring ?? null, walls: m0?.walls ?? [], solids: m0?.solids ?? [] }));
+  const [outer, setOuter] = useState(m0?.outer !== false);
+  const [note, setNote] = useState<string | null>(null);
   const [hist, setHist] = useState<Snap[]>([]);
   const [tool, setTool] = useState<Tool>(m0 ? 'wall' : 'ring');
   const [draft, setDraft] = useState<XY[]>([]);
@@ -84,10 +88,31 @@ export function Model3DDialog({ i, defaultArea, label, onClose, run }: {
   const areaN = Number(area.replace(',', '.'));
   const heightN = Number(height.replace(',', '.'));
   const frame = useMemo(() => (cur.ring && nat && areaN > 0 ? modelFrame({ ring: cur.ring, area: areaN }, nat[0], nat[1]) : null), [cur.ring, nat, areaN]);
-  const model: UnitModel3D | null = cur.ring ? { ring: cur.ring, walls: cur.walls, area: areaN, height: heightN } : null;
+  const model: UnitModel3D | null = cur.ring ? { ring: cur.ring, walls: cur.walls, solids: cur.solids, outer, area: areaN, height: heightN } : null;
   const valid = !!cur.ring && areaN >= 5 && areaN <= 2000 && heightN >= 2 && heightN <= 6;
-  const dirty = JSON.stringify(cur) !== JSON.stringify({ ring: m0?.ring ?? null, walls: m0?.walls ?? [] })
-    || (!!m0 && (areaN !== m0.area || heightN !== m0.height));
+  const dirty = JSON.stringify(cur) !== JSON.stringify({ ring: m0?.ring ?? null, walls: m0?.walls ?? [], solids: m0?.solids ?? [] })
+    || (!!m0 && (areaN !== m0.area || heightN !== m0.height || outer !== (m0.outer !== false)));
+
+  // vùng kín tạo bởi nét tường + ranh sàn (toạ độ điểm ảnh gốc); vùng hẹp = tường đang bị vẽ viền rỗng
+  const faces = useMemo(() => {
+    if (!nat || !cur.ring) return [];
+    const [w, h] = nat, px = (p: XY): XY => [p[0] * w, p[1] * h];
+    const segs: Wall[] = [...cur.ring.map((a, k): Wall => [px(a), px(cur.ring![(k + 1) % cur.ring!.length])]), ...cur.walls.map(([a, b]): Wall => [px(a), px(b)])];
+    if (segs.length > 700) return [];
+    return wallFaces(segs, Math.max(w, h) * 0.002).map((fpx) => ({ fpx, f: fpx.map(([x, y]): XY => [x / w, y / h]) }));
+  }, [nat, cur.ring, cur.walls]);
+  const thinFaces = useMemo(() => !frame ? [] : faces.filter(({ fpx, f }) => thickness(fpx) * frame.s <= THIN_M && Math.abs(fpx.length) >= 3
+    && !cur.solids.some((so) => pointInPoly(centroid(f), so))), [faces, frame, cur.solids]);
+  /** Đổi các vùng thành khối đặc, bỏ các nét tường nằm trên viền của chúng. */
+  const fillFaces = (list: { fpx: XY[]; f: XY[] }[]) => {
+    if (!nat || !list.length) return;
+    const [w, h] = nat, eps = Math.max(w, h) * 0.003;
+    const px = (p: XY): XY => [p[0] * w, p[1] * h];
+    const onEdge = (p: XY) => list.some(({ fpx }) => distToPoly(px(p), fpx) < eps);
+    const solids = list.map(({ fpx }) => simplify(fpx, Math.max(w, h) * 0.002).map(([x, y]) => r4([x / w, y / h])));
+    commit({ ...cur, solids: [...cur.solids, ...solids], walls: cur.walls.filter(([a, b]) => !(onEdge(a) && onEdge(b) && onEdge([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]))) });
+    setNote(`Đã tô đặc ${list.length} đoạn tường.`);
+  };
 
   const commit = (next: Snap) => { setHist((h) => [...h.slice(-99), cur]); setCur(next); };
   const undo = () => {
@@ -97,7 +122,8 @@ export function Model3DDialog({ i, defaultArea, label, onClose, run }: {
     if (prev) { setCur(prev); setHist(hist.slice(0, -1)); }
   };
   const close = () => { if (!dirty || confirm('Bỏ các thay đổi chưa lưu?')) onClose(); };
-  const pickTool = (t: Tool) => { setTool(t); setDraft([]); setChain(null); };
+  const pickTool = (t: Tool) => { setTool(t); setDraft([]); setChain(null); setNote(null); };
+  const addSolid = (r: XY[]) => { if (r.length >= 3) { commit({ ...cur, solids: [...cur.solids, r.map(r4)] }); setDraft([]); } };
 
   const rect = () => boxRef.current!.getBoundingClientRect();
   const raw = (e: { clientX: number; clientY: number }): XY => {
@@ -111,8 +137,9 @@ export function Model3DDialog({ i, defaultArea, label, onClose, run }: {
     const toF = (p: XY): XY => [Math.min(1, Math.max(0, p[0] / r.width)), Math.min(1, Math.max(0, p[1] / r.height))];
     const p = toPx(raw(e));
     const ringSegs: Wall[] = cur.ring ? cur.ring.map((a, k) => [a, cur.ring![(k + 1) % cur.ring!.length]]) : [];
-    const segs = [...ringSegs, ...cur.walls].map(([a, b]) => [toPx(a), toPx(b)] as Wall);
-    const pts = [...(cur.ring ?? []), ...cur.walls.flat(), ...draft].map(toPx);
+    const solidSegs: Wall[] = cur.solids.flatMap((so) => so.map((a, k): Wall => [a, so[(k + 1) % so.length]]));
+    const segs = [...ringSegs, ...cur.walls, ...solidSegs].map(([a, b]) => [toPx(a), toPx(b)] as Wall);
+    const pts = [...(cur.ring ?? []), ...cur.walls.flat(), ...cur.solids.flat(), ...draft].map(toPx);
     let best: XY | null = null, bd = SNAP_PX;
     for (const q of pts) { const d = Math.hypot(q[0] - p[0], q[1] - p[1]); if (d < bd) { bd = d; best = q; } }
     if (best) return r4(toF(best));
@@ -177,22 +204,36 @@ export function Model3DDialog({ i, defaultArea, label, onClose, run }: {
     if (pan.current) { pan.current = null; return; }
     if (!drag) return;
     const d = drag; setDrag(null);
-    if (tool === 'ring') {
+    if (tool === 'ring' || tool === 'solid') {
+      const done = tool === 'ring' ? finishRing : addSolid;
       if (d.moved && !draft.length) {
-        const [x0, y0] = d.a, [x1, y1] = raw(e);
-        if (Math.abs(x1 - x0) > 0.003 && Math.abs(y1 - y0) > 0.003) finishRing([[x0, y0], [x1, y0], [x1, y1], [x0, y1]]);
+        // kéo hình chữ nhật: góc đầu / góc cuối bám vào góc và nét gần nhất
+        const a = snap({ clientX: d.px[0], clientY: d.px[1] }, null), b = snap(e, null);
+        const [x0, y0] = a, [x1, y1] = b;
+        if (Math.abs(x1 - x0) > 0.002 && Math.abs(y1 - y0) > 0.002) done([[x0, y0], [x1, y0], [x1, y1], [x0, y1]]);
         return;
       }
       const p = snap(e, draft[draft.length - 1] ?? null);
       const r = rect();
-      if (draft.length >= 3 && Math.hypot((p[0] - draft[0][0]) * r.width, (p[1] - draft[0][1]) * r.height) < 12) { finishRing(draft); return; }
+      if (draft.length >= 3 && Math.hypot((p[0] - draft[0][0]) * r.width, (p[1] - draft[0][1]) * r.height) < 12) { done(draft); return; }
       setDraft([...draft, p]);
+      return;
+    }
+    if (tool === 'fill') {
+      const p = raw(e);
+      const hit = faces.filter(({ f }) => pointInPoly(p, f)).sort((x, y) => Math.abs(polyAreaXY(x.f)) - Math.abs(polyAreaXY(y.f)))[0];
+      if (!hit) { setNote('Chỗ này chưa có viền kín – vẽ thêm nét cho kín, hoặc dùng “▮ Tô tường” kéo hình chữ nhật.'); return; }
+      if (frame && thickness(hit.fpx) * frame.s > 1) { setNote('Vùng này rộng quá (giống một phòng), không tô thành tường.'); return; }
+      fillFaces([hit]);
       return;
     }
     if (tool === 'erase') {
       const r = rect();
       const toPx = (p: XY): XY => [p[0] * r.width, p[1] * r.height];
-      const p = toPx(raw(e));
+      const pr = raw(e);
+      const si = cur.solids.findIndex((so) => pointInPoly(pr, so));
+      if (si >= 0) { commit({ ...cur, solids: cur.solids.filter((_, j) => j !== si) }); return; }
+      const p = toPx(pr);
       let k = -1, bd = SNAP_PX;
       cur.walls.forEach(([a, b], j) => { const { d: dd } = project(p, toPx(a), toPx(b)); if (dd < bd) { bd = dd; k = j; } });
       if (k >= 0) commit({ ...cur, walls: cur.walls.filter((_, j) => j !== k) });
@@ -210,7 +251,7 @@ export function Model3DDialog({ i, defaultArea, label, onClose, run }: {
   const endChain = () => setChain(null);
   const onKey = (e: React.KeyboardEvent) => {
     if (e.key === 'Escape' && (chain || draft.length)) { e.preventDefault(); setChain(null); setDraft([]); }
-    else if (e.key === 'Enter') { e.preventDefault(); if (draft.length >= 3) finishRing(draft); else endChain(); }
+    else if (e.key === 'Enter') { e.preventDefault(); if (draft.length >= 3) (tool === 'solid' ? addSolid : finishRing)(draft); else endChain(); }
     else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); }
   };
 
@@ -220,12 +261,12 @@ export function Model3DDialog({ i, defaultArea, label, onClose, run }: {
     run(async () => {
       try { await api(`/admin/highrise-images/${i.id}`, { method: 'PATCH', body: { model3d: del ? null : model } }); } finally { setSaving(false); }
       onClose();
-      return del ? 'Đã xoá mô hình 3D.' : `Đã lưu mô hình 3D (${cur.walls.length} đoạn tường).`;
+      return del ? 'Đã xoá mô hình 3D.' : `Đã lưu mô hình 3D (${cur.walls.length} nét tường, ${cur.solids.length} khối tường).`;
     });
   };
 
   const poly = (r: XY[]) => r.map(([x, y]) => `${x},${y}`).join(' ');
-  const rectDraft = tool === 'ring' && drag?.moved && !draft.length ? [drag.a, [drag.b[0], drag.a[1]], drag.b, [drag.a[0], drag.b[1]]] as XY[] : null;
+  const rectDraft = (tool === 'ring' || tool === 'solid') && drag?.moved && !draft.length ? [drag.a, [drag.b[0], drag.a[1]], drag.b, [drag.a[0], drag.b[1]]] as XY[] : null;
   const from = tool === 'wall' ? chain : tool === 'ring' ? draft[draft.length - 1] ?? null : null;
   const live = from && hover ? { a: from, b: hover, m: frame ? frame.len(from, hover) : null } : null;
   const fmt = (n: number) => n.toLocaleString('vi-VN', { maximumFractionDigits: 2 });
@@ -237,12 +278,17 @@ export function Model3DDialog({ i, defaultArea, label, onClose, run }: {
           <b>1. Ranh sàn:</b> kéo chuột thành hình chữ nhật bao căn, hoặc bấm từng góc theo <b>tim tường bao</b> rồi bấm lại góc đầu. Diện tích ranh = diện tích căn để quy ra mét.{' '}
           <b>2. Tường:</b> bấm điểm đầu rồi bấm tiếp từng điểm theo tim tường ngăn phòng; bấm đúp / Enter / Esc để ngắt nét. Chừa khoảng trống ở cửa đi.
           Điểm tự bám vào đầu tường, góc ranh và nét tường gần con trỏ.
+          <br /><b>Tường dày cho nhanh:</b> “▮ Tô tường” – kéo hình chữ nhật phủ lên bức tường trên bản vẽ là thành tường đặc. Nếu đã vẽ viền quanh tường (bị rỗng), bấm “⚡ Tô kín … tường rỗng” hoặc dùng “🪣 Tô vùng kín” bấm vào giữa viền.
         </p>
         <div className="m3d-bar" role="group" aria-label="Công cụ vẽ">
           <button type="button" className={`btn small${tool === 'ring' ? ' primary' : ''}`} aria-pressed={tool === 'ring'} onClick={() => pickTool('ring')}>▭ {cur.ring ? 'Vẽ lại ranh sàn' : 'Ranh sàn'}</button>
           <button type="button" className={`btn small${tool === 'wall' ? ' primary' : ''}`} aria-pressed={tool === 'wall'} onClick={() => pickTool('wall')} disabled={!cur.ring}>╱ Tường</button>
-          <button type="button" className={`btn small${tool === 'erase' ? ' primary' : ''}`} aria-pressed={tool === 'erase'} onClick={() => pickTool('erase')} disabled={!cur.walls.length}>⌫ Xoá tường</button>
+          <button type="button" className={`btn small${tool === 'solid' ? ' primary' : ''}`} aria-pressed={tool === 'solid'} onClick={() => pickTool('solid')} disabled={!cur.ring} title="Kéo hình chữ nhật phủ lên bức tường trên bản vẽ (hoặc bấm từng góc) → tường đặc">▮ Tô tường</button>
+          <button type="button" className={`btn small${tool === 'fill' ? ' primary' : ''}`} aria-pressed={tool === 'fill'} onClick={() => pickTool('fill')} disabled={!cur.ring} title="Bấm vào bên trong một viền tường đã vẽ kín → tô đặc">🪣 Tô vùng kín</button>
+          <button type="button" className={`btn small${tool === 'erase' ? ' primary' : ''}`} aria-pressed={tool === 'erase'} onClick={() => pickTool('erase')} disabled={!cur.walls.length && !cur.solids.length}>⌫ Xoá tường</button>
+          {thinFaces.length > 0 && <button type="button" className="btn small m3d-auto" onClick={() => fillFaces(thinFaces)}>⚡ Tô kín {thinFaces.length} tường rỗng</button>}
           <label className="small row" style={{ gap: 4 }}><input type="checkbox" checked={ortho} onChange={(e) => setOrtho(e.target.checked)} /> Bám thẳng góc</label>
+          <label className="small row" style={{ gap: 4 }} title="Tự dựng tường mỏng theo ranh sàn. Tắt nếu đã tô tường bao bằng “Tô tường”."><input type="checkbox" checked={outer} onChange={(e) => setOuter(e.target.checked)} /> Tường bao theo ranh</label>
           <button type="button" className="btn small" onClick={undo} disabled={!hist.length && !draft.length && !chain}>↶ Hoàn tác</button>
           <span style={{ flex: 1 }} />
           <label className="small">Diện tích căn (m²) <input className="m3d-num" aria-label="Diện tích căn" inputMode="decimal" value={area} onChange={(e) => setArea(e.target.value)} /></label>
@@ -261,6 +307,8 @@ export function Model3DDialog({ i, defaultArea, label, onClose, run }: {
             <img src={i.url} alt={i.title ?? 'Layout căn'} draggable={false} onLoad={(e) => { const im = e.currentTarget; if (im.naturalWidth) setNat([im.naturalWidth, im.naturalHeight]); }} />
             <svg className="hr-axpt-svg m3d-svg" viewBox="0 0 1 1" preserveAspectRatio="none" aria-hidden>
               {cur.ring && <polygon className="m3d-ring" points={poly(cur.ring)} />}
+              {cur.solids.map((so, k) => <polygon key={`s${k}`} className="m3d-solid" points={poly(so)} />)}
+              {thinFaces.map(({ f }, k) => <polygon key={`t${k}`} className="m3d-thin" points={poly(f)} />)}
               {cur.walls.map(([a, b], k) => <line key={k} className="m3d-wall" x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} />)}
               {rectDraft && <polygon className="draft" points={poly(rectDraft)} />}
               {draft.length > 0 && <polyline className="draft" points={poly([...draft, ...(hover ? [hover] : [])])} />}
@@ -274,20 +322,21 @@ export function Model3DDialog({ i, defaultArea, label, onClose, run }: {
         </div>
         <div className="row hr-axpt-foot">
           <span className="muted small" data-testid="model3d-info">
-            {cur.ring ? `${cur.walls.length} đoạn tường` : 'Chưa có ranh sàn'}
+            {cur.ring ? `${cur.walls.length} nét tường · ${cur.solids.length} khối tường` : 'Chưa có ranh sàn'}
             {frame ? ` · sàn ${fmt(frame.size[0])} × ${fmt(frame.size[1])} m` : ''}
             {tool === 'wall' && chain ? ' · đang vẽ nét tường (bấm đúp để ngắt)' : ''}
             {draft.length ? ` · ${draft.length} góc` : ''}
           </span>
           {draft.length >= 3 && <button type="button" className="btn small primary" onClick={() => finishRing(draft)}>Xong ranh</button>}
           {chain && <button type="button" className="btn small" onClick={endChain}>Ngắt nét</button>}
-          {cur.walls.length > 0 && <button type="button" className="btn small" onClick={() => confirm('Xoá hết các nét tường?') && commit({ ...cur, walls: [] })}>Xoá hết tường</button>}
+          {(cur.walls.length > 0 || cur.solids.length > 0) && <button type="button" className="btn small" onClick={() => confirm('Xoá hết các nét tường và khối tường?') && commit({ ...cur, walls: [], solids: [] })}>Xoá hết tường</button>}
           <span style={{ flex: 1 }} />
           {m0 && <button type="button" className="btn small danger" disabled={saving} onClick={() => save(true)}>Xoá mô hình 3D</button>}
           <button type="button" className="btn" disabled={!valid} onClick={() => setPreview(true)}>🧊 Xem thử 3D</button>
           <button type="button" className="btn" onClick={close}>Đóng</button>
           <button type="button" className="btn primary" disabled={!valid || !dirty || saving} onClick={() => save()}>{saving ? 'Đang lưu…' : 'Lưu mô hình 3D'}</button>
         </div>
+        {note && <p className="small m3d-note" role="status">{note}</p>}
         {!valid && cur.ring && <p className="small" style={{ color: '#b45309', margin: 0 }}>Diện tích căn cần 5–2000 m², cao tường 2–6 m.</p>}
       </div>
       {preview && model && valid && (
@@ -298,3 +347,6 @@ export function Model3DDialog({ i, defaultArea, label, onClose, run }: {
     </Dialog>
   );
 }
+
+const polyAreaXY = (f: XY[]) => f.reduce((a, [x1, y1], k) => { const [x2, y2] = f[(k + 1) % f.length]; return a + x1 * y2 - x2 * y1; }, 0) / 2;
+const centroid = (f: XY[]): XY => [f.reduce((a, p) => a + p[0], 0) / f.length, f.reduce((a, p) => a + p[1], 0) / f.length];

@@ -41,7 +41,7 @@ test('dựng 3D từ ảnh layout trong quản trị → khách bấm "Thiết k
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(`/admin/highrise/${b.id}`);
   const tile = page.locator('.hr-img', { hasText: 'Layout trục 11' });
-  await expect(tile).toContainText('3D: 0 đoạn tường');
+  await expect(tile).toContainText('3D: 0 nét tường');
   await tile.getByRole('button', { name: 'Sửa 3D' }).click();
   const dlg = page.getByRole('dialog');
   const img = dlg.getByTestId('model3d-plan');
@@ -68,14 +68,37 @@ test('dựng 3D từ ảnh layout trong quản trị → khách bấm "Thiết k
   // tường ngăn 2 phòng ngủ: chừa cửa (ngắt nét bằng bấm đúp)
   for (const [x, y] of [[102, 350], [380, 350]]) { const p = at(x, y); await page.mouse.click(p.x, p.y); }
   const pd = at(380, 350); await page.mouse.dblclick(pd.x, pd.y);
-  await expect(dlg.getByTestId('model3d-info')).toContainText('2 đoạn tường');
+  await expect(dlg.getByTestId('model3d-info')).toContainText('2 nét tường · 0 khối tường');
   // thêm một nét thừa rồi xoá bằng công cụ Xoá tường, hoàn tác
   for (const [x, y] of [[600, 200], [800, 200]]) { const p = at(x, y); await page.mouse.click(p.x, p.y); }
   await page.keyboard.press('Enter');
-  await expect(dlg.getByTestId('model3d-info')).toContainText('3 đoạn tường');
+  await expect(dlg.getByTestId('model3d-info')).toContainText('3 nét tường');
   await dlg.getByRole('button', { name: '⌫ Xoá tường' }).click();
   const pe = at(700, 200); await page.mouse.click(pe.x, pe.y);
-  await expect(dlg.getByTestId('model3d-info')).toContainText('2 đoạn tường');
+  await expect(dlg.getByTestId('model3d-info')).toContainText('2 nét tường · 0 khối tường');
+  // tường dày bị vẽ viền (rỗng) → nút tô kín tự nhận ra, bấm là thành khối đặc
+  await dlg.getByRole('button', { name: '╱ Tường' }).click();
+  for (const [x, y] of [[600, 400], [800, 400], [800, 420], [600, 420], [600, 400]]) { const p = at(x, y); await page.mouse.click(p.x, p.y); }
+  await page.keyboard.press('Escape');
+  await expect(dlg.getByTestId('model3d-info')).toContainText('6 nét tường · 0 khối tường');
+  await dlg.getByRole('button', { name: '⚡ Tô kín 1 tường rỗng' }).click();
+  await expect(dlg.getByTestId('model3d-info')).toContainText('2 nét tường · 1 khối tường');
+  // tô tường bằng cách kéo hình chữ nhật
+  await dlg.getByRole('button', { name: '▮ Tô tường' }).click();
+  const r0 = at(600, 500), r1 = at(800, 515);
+  await page.mouse.move(r0.x, r0.y); await page.mouse.down(); await page.mouse.move(r1.x, r1.y, { steps: 5 }); await page.mouse.up();
+  await expect(dlg.getByTestId('model3d-info')).toContainText('2 nét tường · 2 khối tường');
+  // viền kín khác → công cụ Tô vùng kín bấm vào giữa
+  await dlg.getByRole('button', { name: '╱ Tường' }).click();
+  for (const [x, y] of [[600, 560], [700, 560], [700, 576], [600, 576], [600, 560]]) { const p = at(x, y); await page.mouse.click(p.x, p.y); }
+  await page.keyboard.press('Escape');
+  await dlg.getByRole('button', { name: '🪣 Tô vùng kín' }).click();
+  const pf = at(650, 568); await page.mouse.click(pf.x, pf.y);
+  await expect(dlg.getByTestId('model3d-info')).toContainText('2 nét tường · 3 khối tường');
+  // bấm vào trong phòng → không tô
+  const pr = at(250, 200); await page.mouse.click(pr.x, pr.y);
+  await expect(dlg.getByRole('status')).toContainText('rộng quá');
+  await dlg.getByLabel('Tường bao theo ranh').uncheck();
   await page.screenshot({ path: 'test-results/unit3d-admin.png' });
 
   // xem thử 3D
@@ -86,12 +109,15 @@ test('dựng 3D từ ảnh layout trong quản trị → khách bấm "Thiết k
   await expect(prev).toHaveCount(0);
 
   await dlg.getByRole('button', { name: 'Lưu mô hình 3D' }).click();
-  await expect(page.getByText('Đã lưu mô hình 3D (2 đoạn tường).')).toBeVisible();
-  await expect(tile).toContainText('3D: 2 đoạn tường');
+  await expect(page.getByText('Đã lưu mô hình 3D (2 nét tường, 3 khối tường).')).toBeVisible();
+  await expect(tile).toContainText('3D: 2 nét tường · 3 khối');
   const saved = (await ok(admin.get(`${P}/admin/highrise/${b.id}`))).images.find((i: { id: string }) => i.id === lay.id).model3d;
   expect(saved.area).toBe(68.86);
   expect(saved.height).toBe(2.8);
   expect(saved.ring).toHaveLength(4);
+  expect(saved.solids).toHaveLength(3);
+  expect(saved.outer).toBe(false);
+  expect(saved.solids[0]).toHaveLength(4);
   const v = saved.walls[0];
   expect(v[0][0]).toBeCloseTo(0.45, 2); expect(v[1][0]).toBeCloseTo(0.45, 2); // thẳng góc
   expect(v[0][1]).toBeCloseTo(0.1, 2); expect(v[1][1]).toBeCloseTo(0.9, 2); // bám ranh
