@@ -718,7 +718,7 @@ function UnitPanel({ d, u, sheetIn, onSnap, onClose, onZoom }: {
         )}
         {show3d && model?.model3d && (
           <Suspense fallback={null}>
-            <Unit3DDialog title={`Thiết kế 3D – căn ${u.code}`} model={model.model3d} imageUrl={model.url} imageSize={model.width && model.height ? [model.width, model.height] : null}
+            <Unit3DDialog title={`Thiết kế 3D – căn ${u.code}`} model={model.model3d} imageUrl={model.url} imageSize={model.width && model.height ? [model.width, model.height] : null} doorNo={u.code.trim().split(/\s+/).pop()}
               note="Mô hình minh hoạ dựng từ bản vẽ thiết kế, kích thước gần đúng; nội thất theo bản vẽ trên sàn." onClose={() => setShow3d(false)} />
           </Suspense>
         )}

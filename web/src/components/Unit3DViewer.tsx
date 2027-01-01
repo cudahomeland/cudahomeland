@@ -13,8 +13,48 @@ import { modelFrame, polyArea, type XY } from '@/lib/unit3d';
 const INNER = 0.12, SLAB = 0.3;
 
 type View = '3d' | 'top';
+interface Rect { c: XY; L: number; T: number; ang: number }
 
-function buildScene(scene: THREE.Scene, m: UnitModel3D, tex: THREE.Texture | null, w: number, h: number) {
+/** Hình chữ nhật bao nhỏ nhất của ô cửa (m): dài L dọc cửa, dày T theo tường. null nếu hình không gần chữ nhật. */
+function rect(p: XY[]): Rect | null {
+  if (p.length < 3) return null;
+  let best: Rect | null = null, bestA = Infinity;
+  for (let i = 0; i < p.length; i++) {
+    const a = p[i], b = p[(i + 1) % p.length];
+    const ang = Math.atan2(b[1] - a[1], b[0] - a[0]), ux = Math.cos(ang), uy = Math.sin(ang);
+    let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity;
+    for (const [x, y] of p) {
+      const u = x * ux + y * uy, v = -x * uy + y * ux;
+      u0 = Math.min(u0, u); u1 = Math.max(u1, u); v0 = Math.min(v0, v); v1 = Math.max(v1, v);
+    }
+    const A = (u1 - u0) * (v1 - v0);
+    if (A < bestA && A > 0) {
+      bestA = A;
+      const cu = (u0 + u1) / 2, cv = (v0 + v1) / 2, c: XY = [cu * ux - cv * uy, cu * uy + cv * ux];
+      best = u1 - u0 >= v1 - v0 ? { c, L: u1 - u0, T: v1 - v0, ang } : { c, L: v1 - v0, T: u1 - u0, ang: ang + Math.PI / 2 };
+    }
+  }
+  if (!best || best.L < 0.3 || Math.abs(polyArea(p)) < bestA * 0.8) return null;
+  return best;
+}
+
+/** Biển số căn hộ: chữ vàng trên nền đồng sẫm. */
+function numberPlate(no: string) {
+  const c = document.createElement('canvas');
+  c.width = 384; c.height = 128;
+  const x = c.getContext('2d')!;
+  x.fillStyle = '#3b2a1a'; x.fillRect(0, 0, 384, 128);
+  x.strokeStyle = '#d8bf7a'; x.lineWidth = 6; x.strokeRect(10, 10, 364, 108);
+  x.fillStyle = '#f1d98f'; x.textAlign = 'center'; x.textBaseline = 'middle';
+  x.font = 'bold 76px "Segoe UI", Arial, sans-serif';
+  x.fillText(no, 192, 68, 340);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 8;
+  return t;
+}
+
+export function buildScene(scene: THREE.Scene, m: UnitModel3D, tex: THREE.Texture | null, w: number, h: number, doorNo?: string) {
   const f = modelFrame(m, w, h);
   const group = new THREE.Group();
   let ring = m.ring.map(f.toM);
@@ -75,17 +115,114 @@ function buildScene(scene: THREE.Scene, m: UnitModel3D, tex: THREE.Texture | nul
   const glass = new THREE.MeshPhysicalMaterial({ color: 0x9fd3f0, roughness: 0.05, metalness: 0.1, transparent: true, opacity: 0.38, depthWrite: false });
   const frame = new THREE.LineBasicMaterial({ color: 0x334155 });
   const wood = new THREE.MeshStandardMaterial({ color: 0x8b5a2b, roughness: 0.6 });
+  const alu = new THREE.MeshStandardMaterial({ color: 0x3f4650, metalness: 0.55, roughness: 0.35 });
+  const stone = new THREE.MeshStandardMaterial({ color: 0xd9d4cb, roughness: 0.6 });
+  const jamb = new THREE.MeshStandardMaterial({ color: 0x5a3a1e, roughness: 0.55 });
+  const leafMat = new THREE.MeshStandardMaterial({ color: 0x94602f, roughness: 0.5 });
+  const panelMat = new THREE.MeshStandardMaterial({ color: 0x7e5027, roughness: 0.5 });
+  const groove = new THREE.LineBasicMaterial({ color: 0x4a2e15 });
+  const moulding = new THREE.LineBasicMaterial({ color: 0xc08a52 });
+  const brass = new THREE.MeshStandardMaterial({ color: 0xc9b27c, metalness: 0.85, roughness: 0.3 });
+  const plateTex = doorNo ? numberPlate(doorNo) : null;
+  const plateMat = plateTex ? new THREE.MeshStandardMaterial({ map: plateTex, metalness: 0.3, roughness: 0.45 }) : null;
+  // hộp trong hệ toạ độ riêng của ô cửa: x dọc theo cửa, z theo bề dày tường
+  const box = (g: THREE.Group, mat: THREE.Material, sx: number, sy: number, sz: number, x: number, y: number, z = 0) => {
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), mat);
+    mesh.position.set(x, y, z);
+    mesh.castShadow = mat !== glass;
+    mesh.receiveShadow = true;
+    g.add(mesh);
+    return mesh;
+  };
+  const local = (r: Rect) => {
+    const g = new THREE.Group();
+    g.position.set(r.c[0], 0, r.c[1]);
+    g.rotation.y = -r.ang;
+    group.add(g);
+    return g;
+  };
+  const windowDetail = (r: Rect) => {
+    const g = local(r), L = r.L, fd = Math.max(0.04, Math.min(r.T, 0.08)), b = 0.05, hh = head - sill;
+    box(g, stone, L + 0.06, 0.03, r.T + 0.05, 0, sill - 0.015);
+    box(g, glass, L - 2 * b, hh - 2 * b, 0.012, 0, sill + hh / 2);
+    box(g, alu, L, b, fd, 0, sill + b / 2);
+    box(g, alu, L, b, fd, 0, head - b / 2);
+    box(g, alu, b, hh, fd, -L / 2 + b / 2, sill + hh / 2);
+    box(g, alu, b, hh, fd, L / 2 - b / 2, sill + hh / 2);
+    // ô kính trên cố định + các cánh chia bằng đố nhôm
+    const top = hh > 1.3 ? head - Math.min(0.45, hh * 0.28) : null;
+    if (top) box(g, alu, L - 2 * b, 0.04, fd * 0.9, 0, top);
+    const n = Math.max(2, Math.round(L / 0.75));
+    for (let k = 1; k < n; k++) {
+      const x = -L / 2 + b + (L - 2 * b) * k / n;
+      box(g, alu, 0.04, (top ?? head) - sill - b, fd * 0.9, x, (sill + b / 2 + (top ?? head - b / 2)) / 2);
+    }
+  };
+  const doorDetail = (r: Rect) => {
+    const g = local(r), L = r.L, fd = Math.max(0.06, Math.min(r.T, 0.14)), b = 0.06, lt = 0.045;
+    box(g, jamb, L, b, fd, 0, doorTop - b / 2);
+    box(g, jamb, b, doorTop, fd, -L / 2 + b / 2, doorTop / 2);
+    box(g, jamb, b, doorTop, fd, L / 2 - b / 2, doorTop / 2);
+    const lh = doorTop - b - 0.01, w = L - 2 * b;
+    const leaves = w > 1.2 ? 2 : 1, lw = w / leaves;
+    for (let i = 0; i < leaves; i++) {
+      const cx = -w / 2 + lw * (i + 0.5);
+      const leaf = box(g, leafMat, lw - 0.006, lh, lt, cx, lh / 2);
+      leaf.add(new THREE.LineSegments(new THREE.EdgesGeometry(leaf.geometry), groove));
+      // pano nổi nhẹ: ô trên cao, ô giữa nhỏ, ô dưới – hai mặt cánh
+      const pw = lw - 0.2;
+      for (const [y0, y1] of [[0.12, lh * 0.4], [lh * 0.45, lh * 0.56], [lh * 0.61, lh - 0.12]]) {
+        if (y1 - y0 < 0.08 || pw < 0.15) continue;
+        for (const s of [1, -1]) {
+          const p = box(g, panelMat, pw, y1 - y0, 0.012, cx, (y0 + y1) / 2, s * (lt / 2 + 0.004));
+          p.add(new THREE.LineSegments(new THREE.EdgesGeometry(p.geometry), groove));
+          // chỉ nổi viền trong ô pano
+          const iw = pw / 2 - 0.035, ih = (y1 - y0) / 2 - 0.035, z = s * 0.0065;
+          if (iw > 0.03 && ih > 0.03) {
+            const ln = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints([
+              new THREE.Vector3(-iw, -ih, z), new THREE.Vector3(iw, -ih, z), new THREE.Vector3(iw, ih, z), new THREE.Vector3(-iw, ih, z)]), moulding);
+            p.add(ln);
+          }
+        }
+      }
+      // tay nắm gạt phía mép xa bản lề
+      const hx = leaves === 2 ? (i === 0 ? cx + lw / 2 - 0.08 : cx - lw / 2 + 0.08) : cx + lw / 2 - 0.09;
+      const dir = hx > cx ? -1 : 1;
+      for (const s of [1, -1]) {
+        box(g, brass, 0.035, 0.2, 0.01, hx, 1.0, s * (lt / 2 + 0.006));
+        box(g, brass, 0.13, 0.022, 0.022, hx + dir * 0.05, 1.03, s * (lt / 2 + 0.03));
+      }
+    }
+    // biển số căn ở mặt ngoài và mặt trong cửa
+    if (plateMat) {
+      const py = Math.min(1.6, lh - 0.2), px = leaves === 2 ? -lw / 2 : 0;
+      for (const s of [1, -1]) {
+        box(g, brass, 0.26, 0.1, 0.008, px, py, s * (lt / 2 + 0.006));
+        const pl = new THREE.Mesh(new THREE.PlaneGeometry(0.24, 0.08), plateMat);
+        pl.position.set(px, py, s * (lt / 2 + 0.0115));
+        if (s < 0) pl.rotation.y = Math.PI;
+        g.add(pl);
+      }
+    }
+  };
   for (const o of m.openings ?? []) {
+    const r = rect(o.p.map(f.toM));
     if (o.k === 'window') {
       prism(o.p, 0, sill, [cap, outerSide]);
-      const gl = prism(o.p, sill, head, glass, false);
-      if (gl) gl.add(new THREE.LineSegments(new THREE.EdgesGeometry(gl.geometry), frame));
+      if (r) windowDetail(r);
+      else {
+        const gl = prism(o.p, sill, head, glass, false);
+        if (gl) gl.add(new THREE.LineSegments(new THREE.EdgesGeometry(gl.geometry), frame));
+      }
       prism(o.p, head, H, [outerSide, outerSide]);
     } else if (o.k === 'railing') {
       prism(o.p, 0, Math.min(1, H), [cap, outerSide]);
     } else {
-      const d = prism(o.p, 0, doorTop, wood);
-      if (d) d.add(new THREE.LineSegments(new THREE.EdgesGeometry(d.geometry), frame));
+      if (r) doorDetail(r);
+      else {
+        const d = prism(o.p, 0, doorTop, wood);
+        if (d) d.add(new THREE.LineSegments(new THREE.EdgesGeometry(d.geometry), frame));
+      }
       prism(o.p, doorTop, H, [outerSide, outerSide]);
     }
   }
@@ -94,7 +231,7 @@ function buildScene(scene: THREE.Scene, m: UnitModel3D, tex: THREE.Texture | nul
   return { group, radius };
 }
 
-export function Unit3DViewer({ model, imageUrl, imageSize, label }: { model: UnitModel3D; imageUrl: string; imageSize?: [number, number] | null; label?: string }) {
+export function Unit3DViewer({ model, imageUrl, imageSize, label, doorNo }: { model: UnitModel3D; imageUrl: string; imageSize?: [number, number] | null; label?: string; doorNo?: string }) {
   const boxRef = useRef<HTMLDivElement>(null);
   const api = useRef<{ setView: (v: View) => void; setSpin: (on: boolean) => void } | null>(null);
   const [view, setView] = useState<View>('3d');
@@ -137,7 +274,7 @@ export function Unit3DViewer({ model, imageUrl, imageSize, label }: { model: Uni
       // chỉ tỉ lệ ảnh là quan trọng: ưu tiên kích thước ảnh thật đã tải
       const img = tex?.image as { width?: number; height?: number } | undefined;
       const w = img?.width || imageSize?.[0] || 1, h = img?.height || imageSize?.[1] || 1;
-      const r = buildScene(scene, model, tex, w, h);
+      const r = buildScene(scene, model, tex, w, h, doorNo);
       radius = Math.max(2, r.radius);
       const sc = sun.shadow.camera as THREE.OrthographicCamera;
       sc.left = sc.bottom = -radius * 1.3; sc.right = sc.top = radius * 1.3; sc.near = 0.1; sc.far = radius * 8;
@@ -199,7 +336,7 @@ export function Unit3DViewer({ model, imageUrl, imageSize, label }: { model: Uni
       renderer.domElement.remove();
       api.current = null;
     };
-  }, [model, imageUrl]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [model, imageUrl, doorNo]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const go = (v: View) => { setView(v); api.current?.setView(v); };
   const toggleSpin = () => { const on = !spin; setSpin(on); api.current?.setSpin(on); };
