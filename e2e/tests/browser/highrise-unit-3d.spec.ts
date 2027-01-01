@@ -98,7 +98,6 @@ test('dựng 3D từ ảnh layout trong quản trị → khách bấm "Thiết k
   // bấm vào trong phòng → không tô
   const pr = at(250, 200); await page.mouse.click(pr.x, pr.y);
   await expect(dlg.getByRole('status')).toContainText('rộng quá');
-  await dlg.getByLabel('Tường bao theo ranh').uncheck();
   // cửa sổ kính, lan can ban công 1 m, cửa ra vào: Tô tường + chọn loại, kéo hình chữ nhật
   await dlg.getByRole('button', { name: '▮ Tô tường' }).click();
   const dragRect = async (x0: number, y0: number, x1: number, y1: number) => {

@@ -1,8 +1,8 @@
 'use client';
 
 /**
- * Xem căn hộ 3D dựng từ ảnh layout: sàn dán ảnh bản vẽ, tường dựng theo ranh sàn (tường bao) và các nét tường vẽ trong quản trị.
- * Kiểu "nhà búp bê" không trần: khách xoay, phóng to, nhìn từ trên xuống.
+ * Xem căn hộ 3D dựng từ ảnh layout: sàn dán ảnh bản vẽ, tường, cửa, lan can vẽ trong quản trị.
+ * Ranh sàn chỉ làm sàn (không tự dựng tường bao). Kiểu "nhà búp bê" không trần: khách xoay, phóng to, nhìn từ trên xuống.
  */
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
@@ -10,7 +10,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type { UnitModel3D } from '@/shared/types';
 import { modelFrame, polyArea, type XY } from '@/lib/unit3d';
 
-const OUTER = 0.22, INNER = 0.12, SLAB = 0.3;
+const INNER = 0.12, SLAB = 0.3;
 
 type View = '3d' | 'top';
 
@@ -53,7 +53,6 @@ function buildScene(scene: THREE.Scene, m: UnitModel3D, tex: THREE.Texture | nul
     mesh.receiveShadow = true;
     group.add(mesh);
   };
-  if (m.outer !== false) ring.forEach((p, i) => wall(p, ring[(i + 1) % ring.length], OUTER, outerSide));
   for (const [a, b] of m.walls) wall(f.toM(a), f.toM(b), INNER, side);
   // đùn đa giác (toạ độ ảnh) từ độ cao y0 tới y1
   const prism = (so: XY[], y0: number, y1: number, mats: THREE.Material | THREE.Material[], shadow = true) => {

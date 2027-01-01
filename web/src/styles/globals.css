@@ -1505,3 +1505,4 @@ a.ct-item:hover { border-color: var(--accent); transform: translateY(-1px); tran
 .m3d-svg .m3d-open.k-railing { fill: rgb(245 158 11 / .6); stroke: #b45309; }
 .m3d-svg .m3d-open.k-door { fill: rgb(139 90 43 / .65); stroke: #5b3a1a; }
 .hr-axpt-img.erasing .m3d-open { fill: rgb(249 115 22 / .5); }
+.m3d-help { margin: 0; } .m3d-help summary { cursor: pointer; font-weight: 600; color: #15803d; }
