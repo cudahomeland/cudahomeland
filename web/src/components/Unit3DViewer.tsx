@@ -55,16 +55,40 @@ function buildScene(scene: THREE.Scene, m: UnitModel3D, tex: THREE.Texture | nul
   };
   if (m.outer !== false) ring.forEach((p, i) => wall(p, ring[(i + 1) % ring.length], OUTER, outerSide));
   for (const [a, b] of m.walls) wall(f.toM(a), f.toM(b), INNER, side);
-  // khối tường đặc: đùn đa giác lên cao H (mặt trên sẫm như mặt cắt)
-  for (const so of m.solids ?? []) {
+  // đùn đa giác (toạ độ ảnh) từ độ cao y0 tới y1
+  const prism = (so: XY[], y0: number, y1: number, mats: THREE.Material | THREE.Material[], shadow = true) => {
+    if (y1 - y0 < 0.01) return null;
     let pts = so.map(f.toM);
     if (polyArea(pts) < 0) pts = [...pts].reverse();
-    const g = new THREE.ExtrudeGeometry(new THREE.Shape(pts.map(([x, z]) => new THREE.Vector2(x, -z))), { depth: H, bevelEnabled: false });
-    const mesh = new THREE.Mesh(g, [cap, outerSide]);
+    const g = new THREE.ExtrudeGeometry(new THREE.Shape(pts.map(([x, z]) => new THREE.Vector2(x, -z))), { depth: y1 - y0, bevelEnabled: false });
+    const mesh = new THREE.Mesh(g, mats);
     mesh.rotation.x = -Math.PI / 2;
-    mesh.castShadow = true;
+    mesh.position.y = y0;
+    mesh.castShadow = shadow;
     mesh.receiveShadow = true;
     group.add(mesh);
+    return mesh;
+  };
+  // khối tường đặc: cao H, mặt trên sẫm như mặt cắt
+  for (const so of m.solids ?? []) prism(so, 0, H, [cap, outerSide]);
+  // cửa sổ kính: tường dưới bậu 0,8 m + kính + lanh tô; lan can ban công cao 1 m; cửa ra vào: cánh gỗ cao 2,1 m + tường trên cửa
+  const sill = Math.min(0.8, H * 0.3), head = H - Math.min(0.3, H * 0.12), doorTop = Math.min(2.1, H - 0.1);
+  const glass = new THREE.MeshPhysicalMaterial({ color: 0x9fd3f0, roughness: 0.05, metalness: 0.1, transparent: true, opacity: 0.38, depthWrite: false });
+  const frame = new THREE.LineBasicMaterial({ color: 0x334155 });
+  const wood = new THREE.MeshStandardMaterial({ color: 0x8b5a2b, roughness: 0.6 });
+  for (const o of m.openings ?? []) {
+    if (o.k === 'window') {
+      prism(o.p, 0, sill, [cap, outerSide]);
+      const gl = prism(o.p, sill, head, glass, false);
+      if (gl) gl.add(new THREE.LineSegments(new THREE.EdgesGeometry(gl.geometry), frame));
+      prism(o.p, head, H, [outerSide, outerSide]);
+    } else if (o.k === 'railing') {
+      prism(o.p, 0, Math.min(1, H), [cap, outerSide]);
+    } else {
+      const d = prism(o.p, 0, doorTop, wood);
+      if (d) d.add(new THREE.LineSegments(new THREE.EdgesGeometry(d.geometry), frame));
+      prism(o.p, doorTop, H, [outerSide, outerSide]);
+    }
   }
   scene.add(group);
   const radius = Math.hypot(f.size[0], f.size[1]) / 2;

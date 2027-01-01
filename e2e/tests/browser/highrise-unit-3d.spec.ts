@@ -99,6 +99,19 @@ test('dựng 3D từ ảnh layout trong quản trị → khách bấm "Thiết k
   const pr = at(250, 200); await page.mouse.click(pr.x, pr.y);
   await expect(dlg.getByRole('status')).toContainText('rộng quá');
   await dlg.getByLabel('Tường bao theo ranh').uncheck();
+  // cửa sổ kính, lan can ban công 1 m, cửa ra vào: Tô tường + chọn loại, kéo hình chữ nhật
+  await dlg.getByRole('button', { name: '▮ Tô tường' }).click();
+  const dragRect = async (x0: number, y0: number, x1: number, y1: number) => {
+    const a = at(x0, y0), c = at(x1, y1);
+    await page.mouse.move(a.x, a.y); await page.mouse.down(); await page.mouse.move(c.x, c.y, { steps: 5 }); await page.mouse.up();
+  };
+  await dlg.getByRole('radio', { name: 'Cửa sổ kính' }).click();
+  await dragRect(104, 140, 116, 260);
+  await dlg.getByRole('radio', { name: 'Lan can ban công 1 m' }).click();
+  await dragRect(500, 614, 700, 626);
+  await dlg.getByRole('radio', { name: 'Cửa ra vào' }).click();
+  await dragRect(884, 280, 896, 360);
+  await expect(dlg.getByTestId('model3d-info')).toContainText('3 khối tường · 1 cửa sổ · 1 lan can · 1 cửa ra vào');
   await page.screenshot({ path: 'test-results/unit3d-admin.png' });
 
   // xem thử 3D
@@ -109,7 +122,7 @@ test('dựng 3D từ ảnh layout trong quản trị → khách bấm "Thiết k
   await expect(prev).toHaveCount(0);
 
   await dlg.getByRole('button', { name: 'Lưu mô hình 3D' }).click();
-  await expect(page.getByText('Đã lưu mô hình 3D (2 nét tường, 3 khối tường).')).toBeVisible();
+  await expect(page.getByText('Đã lưu mô hình 3D (2 nét tường, 3 khối tường, 1 cửa sổ · 1 lan can · 1 cửa ra vào).')).toBeVisible();
   await expect(tile).toContainText('3D: 2 nét tường · 3 khối');
   const saved = (await ok(admin.get(`${P}/admin/highrise/${b.id}`))).images.find((i: { id: string }) => i.id === lay.id).model3d;
   expect(saved.area).toBe(68.86);
@@ -117,6 +130,7 @@ test('dựng 3D từ ảnh layout trong quản trị → khách bấm "Thiết k
   expect(saved.ring).toHaveLength(4);
   expect(saved.solids).toHaveLength(3);
   expect(saved.outer).toBe(false);
+  expect(saved.openings.map((o: { k: string }) => o.k)).toEqual(['window', 'railing', 'door']);
   expect(saved.solids[0]).toHaveLength(4);
   const v = saved.walls[0];
   expect(v[0][0]).toBeCloseTo(0.45, 2); expect(v[1][0]).toBeCloseTo(0.45, 2); // thẳng góc

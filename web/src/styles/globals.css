@@ -1495,3 +1495,13 @@ a.ct-item:hover { border-color: var(--accent); transform: translateY(-1px); tran
 .hr-axpt-img.erasing .m3d-solid { fill: rgb(249 115 22 / .5); }
 .m3d-auto { background: #fef3c7; border-color: #f59e0b; color: #92400e; font-weight: 600; }
 .m3d-note { margin: 0; color: #1e40af; }
+.m3d-kinds { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.m3d-kind { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line, #d0d7de); background: #fff; font: inherit; font-size: 13px; cursor: pointer; color: #0f172a; }
+.m3d-kind.on { border-color: #0f172a; box-shadow: 0 0 0 2px #0f172a inset; font-weight: 600; }
+.m3d-kind i { width: 14px; height: 14px; border-radius: 3px; }
+.m3d-kind.k-wall i { background: #dc2626; } .m3d-kind.k-window i { background: #0ea5e9; } .m3d-kind.k-railing i { background: #f59e0b; } .m3d-kind.k-door i { background: #8b5a2b; }
+.m3d-svg .m3d-open { stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.m3d-svg .m3d-open.k-window { fill: rgb(14 165 233 / .55); stroke: #0369a1; }
+.m3d-svg .m3d-open.k-railing { fill: rgb(245 158 11 / .6); stroke: #b45309; }
+.m3d-svg .m3d-open.k-door { fill: rgb(139 90 43 / .65); stroke: #5b3a1a; }
+.hr-axpt-img.erasing .m3d-open { fill: rgb(249 115 22 / .5); }

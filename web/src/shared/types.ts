@@ -992,11 +992,16 @@ export interface HighriseImage {
 }
 
 /** Căn hộ 3D vẽ trên ảnh layout: ranh sàn + đoạn tường (x, y: 0..1 theo ảnh), diện tích (m²) để quy ảnh ra mét, cao tường (m). */
+export type OpeningKind = 'window' | 'railing' | 'door';
+export interface UnitOpening { k: OpeningKind; p: [number, number][] }
+
 export interface UnitModel3D {
   ring: [number, number][];
   walls: [[number, number], [number, number]][];
   /** Khối tường đặc (vùng tô kín trên ảnh) */
   solids?: [number, number][][];
+  /** Cửa sổ kính, lan can ban công (cao 1 m), cửa ra vào – vùng trên ảnh */
+  openings?: UnitOpening[];
   /** Dựng tường bao theo ranh sàn (mặc định có) */
   outer?: boolean;
   area: number;
