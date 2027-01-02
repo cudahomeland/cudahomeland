@@ -12,7 +12,7 @@ test.beforeAll(async () => {
   const admin = await login(f.users.admin.email, API_URL);
   // Tiêu đề cố ý chứa </script> để kiểm tra chống chèn mã qua JSON-LD
   const title = `Tin SEO ${uniq()} </script><script>window.__pwned=1</script>`;
-  const n = await ok(admin.post(`${P}/admin/news`, { data: { title, summary: 'Tóm tắt tin SEO E2E', content: 'Nội dung **SSR** cho công cụ tìm kiếm.', projectIds: [f.projects.pub] } }), 201);
+  const n = await ok(admin.post(`${P}/admin/news`, { data: { title, summary: 'Tóm tắt tin SEO E2E', content: 'Nội dung **SSR** cho công cụ tìm kiếm.\nXem [bài cũ](https://cudahomeland.vn/tin-tuc/bai-cu?utm_source=chatgpt.com) và [nguồn](https://example.org/x).', projectIds: [f.projects.pub] } }), 201);
   await ok(admin.post(`${P}/admin/news/${n.id}/publish`));
   news = { id: n.id, slug: n.slug, title };
   const p = await ok(admin.post(`${P}/admin/projects/${f.projects.pub}/properties`, { data: { code: uniq('SEO-'), location: [105.83, 21.025], price: 5_500_000_000, areaM2: 120, description: 'Lô góc E2E' } }), 201);
@@ -57,6 +57,11 @@ test.describe('SSR (không cần JavaScript)', () => {
     // escape xong JSON vẫn đọc ra đúng tiêu đề gốc (kể cả "</script>")
     expect(article?.headline).toBe(news.title.slice(0, 110));
     expect(article?.datePublished).toBeTruthy();
+    // link về chính website (tên miền cũ) thành link nội bộ: không nofollow, không mở tab mới, bỏ utm_*
+    const own = page.locator('article a', { hasText: 'bài cũ' });
+    expect(await own.getAttribute('href')).toBe('/tin-tuc/bai-cu');
+    expect(await own.getAttribute('rel')).toBeNull();
+    expect(await page.locator('article a', { hasText: 'nguồn' }).getAttribute('rel')).toContain('nofollow');
   });
 
   test('trang sản phẩm có RealEstateListing kèm toạ độ + giá', async ({ page }) => {
@@ -173,6 +178,34 @@ test.describe('Proxy /api/v1 của website', () => {
     expect(r.headers()['set-cookie']).toContain('vreg_session=');
     const me = await ok(request.get(`${P}/auth/me`));
     expect(me.email).toBe(f.users.admin.email);
+  });
+});
+
+test.describe('Tên miền chính cudahomeland.com', () => {
+  test('cudahomeland.vn và www chuyển 301 về .com, giữ đường dẫn + tham số; POST → 308', async ({ request }) => {
+    for (const [host, path, want] of [
+      ['cudahomeland.vn', '/tin-tuc/abc?x=1', 'https://cudahomeland.com/tin-tuc/abc?x=1'],
+      ['www.cudahomeland.vn', '/', 'https://cudahomeland.com/'],
+      ['www.cudahomeland.com', '/lien-he', 'https://cudahomeland.com/lien-he'],
+      ['cudahomeland.vn', '/sitemap.xml', 'https://cudahomeland.com/sitemap.xml'],
+    ]) {
+      const r = await request.get(path, { headers: { Host: host }, maxRedirects: 0 });
+      expect(r.status(), host + path).toBe(301);
+      expect(r.headers().location).toBe(want);
+    }
+    const p = await request.post('/api/v1/contact', { headers: { Host: 'cudahomeland.vn' }, data: {}, maxRedirects: 0 });
+    expect(p.status()).toBe(308);
+    expect(p.headers().location).toBe('https://cudahomeland.com/api/v1/contact');
+  });
+
+  test('canonical, sitemap, robots trỏ về https://cudahomeland.com', async ({ request }) => {
+    const home = await (await request.get('/')).text();
+    expect(home).toContain('<link rel="canonical" href="https://cudahomeland.com/"');
+    expect(home).not.toContain('cudahomeland.vn');
+    const xml = await (await request.get('/sitemap.xml')).text();
+    expect(xml).toContain('<loc>https://cudahomeland.com/</loc>');
+    expect(xml).not.toContain('cudahomeland.vn');
+    expect(await (await request.get('/robots.txt')).text()).toContain('Sitemap: https://cudahomeland.com/sitemap.xml');
   });
 });
 

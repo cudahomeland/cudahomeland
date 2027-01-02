@@ -18,7 +18,7 @@ const define = { 'process.env.NEXT_PUBLIC_API_URL': JSON.stringify('/api/v1') };
 for (const k of PUBLIC_KEYS) define[`process.env.NEXT_PUBLIC_${k}`] = JSON.stringify(env[`PUBLIC_${k}`] ?? process.env[`PUBLIC_${k}`] ?? '');
 
 export default defineConfig({
-  site: env.PUBLIC_SITE_URL || process.env.PUBLIC_SITE_URL || 'https://cudahomeland.vn',
+  site: env.PUBLIC_SITE_URL || process.env.PUBLIC_SITE_URL || 'https://cudahomeland.com',
   output: 'server',
   trailingSlash: 'never',
   adapter: cloudflare({ imageService: 'passthrough' }),
@@ -36,5 +36,7 @@ export default defineConfig({
       ],
     },
     ssr: { noExternal: ['proj4'] },
+    // Máy chạy thử nhận tên miền thật trong header Host (e2e kiểm tra chuyển hướng .vn/www → cudahomeland.com)
+    server: { allowedHosts: ['cudahomeland.com', 'www.cudahomeland.com', 'cudahomeland.vn', 'www.cudahomeland.vn'] },
   },
 });

@@ -44,7 +44,7 @@ const graph = [
 // (máy chạy thử/test không làm sai số liệu; không đếm lượt nhân viên làm việc trong trang quản trị)
 // Hai vùng chứa Tag Manager, dùng chung một dataLayer
 const GTM_IDS = ['GTM-KSQSVQCG', 'GTM-MZT9H5RT'];
-const analytics = Astro.url.hostname === 'cudahomeland.vn' && !Astro.url.pathname.startsWith('/admin');
+const analytics = Astro.url.hostname === 'cudahomeland.com' && !Astro.url.pathname.startsWith('/admin');
 // Chống chèn </script> qua dữ liệu người dùng
 // Thay bằng chuỗi thoát kiểu \u003c: JSON vẫn đọc ra ký tự gốc nhưng HTML không thấy thẻ đóng </script>
 const ld = JSON.stringify(graph)

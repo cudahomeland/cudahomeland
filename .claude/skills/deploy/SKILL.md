@@ -1,6 +1,6 @@
 ---
 name: deploy
-description: Deploy bản Cloudflare của CUDA Home Land (Worker API Rust "vreg-api" + website Astro "vreg-web", D1 "vreg", R2 "vreg-files", tên miền cudahomeland.vn) lên production rồi kiểm tra sau deploy. Dùng khi người dùng nói "deploy", "deploy luôn", "đẩy lên Cloudflare", "lên production", "/deploy", hoặc ở bước 4 của skill ban-giao khi người dùng đồng ý deploy. Không dùng để chạy local (xem ban-giao bước 3).
+description: Deploy bản Cloudflare của CUDA Home Land (Worker API Rust "vreg-api" + website Astro "vreg-web", D1 "vreg", R2 "vreg-files", tên miền chính cudahomeland.com, tên miền cũ cudahomeland.vn chuyển 301 về) lên production rồi kiểm tra sau deploy. Dùng khi người dùng nói "deploy", "deploy luôn", "đẩy lên Cloudflare", "lên production", "/deploy", hoặc ở bước 4 của skill ban-giao khi người dùng đồng ý deploy. Không dùng để chạy local (xem ban-giao bước 3).
 ---
 
 # Deploy lên Cloudflare
@@ -14,7 +14,7 @@ Giữ danh sách việc (update_plan) theo các bước dưới. Chỉ deploy kh
 | Website Astro | Worker `vreg-web` (gọi API qua Service Binding `API`) | `npm run deploy` trong `web/` (CLI `cf`, **không** dùng `wrangler deploy`: bị từ chối) |
 | CSDL | D1 `vreg` (`database_id` thật trong `api/wrangler.toml`) | `wrangler d1 migrations apply vreg --remote` |
 | File | R2 `vreg-files` | `tools/migrate-from-postgres.mjs upload-r2 --remote` |
-| Tên miền | zone `cudahomeland.vn` (active), `domains` trong `web/cloudflare.config.ts` | tự gắn khi deploy web |
+| Tên miền | zone `cudahomeland.com` (chính) + `cudahomeland.vn` (cũ, chuyển 301), `domains` trong `web/cloudflare.config.ts` | tự gắn khi deploy web |
 
 ## 1. Kiểm tra trước khi deploy
 
@@ -46,7 +46,7 @@ Web gọi API qua Service Binding, nên API mới phải lên trước khi web d
 ```powershell
 Set-Location "C:\Users\admin\OneDrive\Desktop\Web cuda homeland\cloudflare\web"; npm run deploy
 ```
-- Build Astro rồi `cf deploy --prebuilt`. Thành công khi có `Deployed vreg-web triggers` kèm `cudahomeland.vn (custom domain)`.
+- Build Astro rồi `cf deploy --prebuilt`. Thành công khi có `Deployed vreg-web triggers` kèm `cudahomeland.com (custom domain)`.
 - Lỗi xác thực → `npx cf auth login` (OAuth device flow): đưa mã/link cho người dùng duyệt, **không** tự duyệt.
 - Lệnh có thể chạy quá 2 phút: dùng timeout dài hoặc chạy nền rồi chờ thông báo.
 
@@ -60,16 +60,16 @@ Set-Location "C:\Users\admin\OneDrive\Desktop\Web cuda homeland\cloudflare\web";
 
 ## 5. Kiểm tra sau deploy
 
-DNS nhà mạng có thể chậm: kiểm tra bằng `curl --resolve cudahomeland.vn:443:<IP>` với IP lấy từ DoH 1.1.1.1, hoặc qua `https://vreg-web.cudahomeland.workers.dev`.
+DNS nhà mạng có thể chậm: kiểm tra bằng `curl --resolve cudahomeland.com:443:<IP>` với IP lấy từ DoH 1.1.1.1, hoặc qua `https://vreg-web.cudahomeland.workers.dev`.
 - 200: `/`, `/tin-tuc`, `/tai-lieu`, `/lien-he`, `/sitemap.xml`, `/llms.txt`, `/api/v1/health`; trang không tồn tại → 404.
-- `https://www.cudahomeland.vn/x` → 301 về `https://cudahomeland.vn/x`.
+- `https://cudahomeland.vn/x`, `https://www.cudahomeland.vn/x`, `https://www.cudahomeland.com/x` → 301 về `https://cudahomeland.com/x`.
 - Tile: gọi cùng một URL tile 2 lần, lần 2 phải có `CF-Cache-Status: HIT`. Cache edge chỉ chạy trên tên miền riêng, không chạy trên workers.dev.
 - Mở trang chủ trong Browser pane: bản đồ hiện, không lỗi console, bấm một tin đăng thấy ảnh. Pane ẩn sẽ bị hãm tốc (đo thời gian không chính xác) → `show_pane` trước khi đo.
-- Xoá cache edge khi cần: `npx cf cache purge -z cudahomeland.vn --body "{\"purge_everything\":true}" -f` (hoặc `{"prefixes":["cudahomeland.vn/api/v1/layers/<id>/"]}` để chỉ xoá tile một lớp; thử `--dry-run` trước).
+- Xoá cache edge khi cần: `npx cf cache purge -z cudahomeland.com --body "{\"purge_everything\":true}" -f` (hoặc `{"prefixes":["cudahomeland.com/api/v1/layers/<id>/"]}` để chỉ xoá tile một lớp; thử `--dry-run` trước).
 - **Không** đăng nhập production bằng tài khoản mẫu và không tạo/sửa/xoá dữ liệu thật để thử.
 
 ## 6. Tự kiểm tra production và báo cáo
 
-1. Tự smoke test **chỉ đọc** trên `https://cudahomeland.vn` bằng trình duyệt built-in (không đăng nhập, không ghi dữ liệu): các trang/chức năng vừa đổi, khổ điện thoại 360/375/390 khi có đổi giao diện, desktop không đổi. Không nhờ phiên khác.
+1. Tự smoke test **chỉ đọc** trên `https://cudahomeland.com` bằng trình duyệt built-in (không đăng nhập, không ghi dữ liệu): các trang/chức năng vừa đổi, khổ điện thoại 360/375/390 khi có đổi giao diện, desktop không đổi. Không nhờ phiên khác.
 2. Báo người dùng: version ID, link, kết quả kiểm tra, việc còn lại.
 3. Bản lỗi → rollback: `npx wrangler rollback` trong `api/` (API) hoặc `npx cf` lệnh rollback của Worker `vreg-web` (tìm bằng `cf cli search "rollback worker deployment"`). Hỏi người dùng trước khi rollback.

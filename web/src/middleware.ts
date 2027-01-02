@@ -1,5 +1,6 @@
 // Header bảo mật cho mọi trang do Astro render (giống cấu hình Next.js cũ).
 import { defineMiddleware } from 'astro:middleware';
+import { mainUrl } from '@/lib/mainHost';
 
 const CSP = [
   "default-src 'self'",
@@ -22,11 +23,11 @@ const CSP = [
 ].join('; ');
 
 export const onRequest = defineMiddleware(async (ctx, next) => {
-  // www.cudahomeland.vn → cudahomeland.vn (một địa chỉ chuẩn cho SEO)
-  if (ctx.url.hostname.startsWith("www.")) {
-    const u = new URL(ctx.url);
-    u.hostname = u.hostname.slice(4);
-    return Response.redirect(u.toString(), 301);
+  const to = mainUrl(ctx.url);
+  if (to) {
+    // GET/HEAD: 301 (chuyển vĩnh viễn). Lệnh gửi dữ liệu (POST…): 308 để trình duyệt gửi lại đúng phương thức và nội dung.
+    const get = ctx.request.method === 'GET' || ctx.request.method === 'HEAD';
+    return new Response(null, { status: get ? 301 : 308, headers: { Location: to, 'Cache-Control': 'public, max-age=86400' } });
   }
   const res = await next();
   // API (Worker Rust) tự đặt header của nó

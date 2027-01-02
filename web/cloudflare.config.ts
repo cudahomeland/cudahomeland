@@ -14,8 +14,8 @@ export default defineConfig({
     observability: { enabled: true },
     // Phục vụ file .html trong public/ đúng địa chỉ (vd. file xác minh Google Search Console), không tự chuyển hướng bỏ đuôi .html
     assets: { htmlHandling: 'none' },
-    // Tên miền riêng (zone cudahomeland.vn trên Cloudflare). www chuyển về tên miền chính trong middleware.
-    domains: ["cudahomeland.vn", "www.cudahomeland.vn"],
+    // Tên miền chính cudahomeland.com; cudahomeland.vn và các bản www chuyển 301 về tên miền chính trong middleware.
+    domains: ["cudahomeland.com", "www.cudahomeland.com", "cudahomeland.vn", "www.cudahomeland.vn"],
     env: {
       API: bindings.worker({ worker: 'vreg-api' }),
       SITE_NAME: bindings.text('CUDA Home Land'),

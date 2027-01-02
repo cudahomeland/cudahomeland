@@ -10,10 +10,25 @@ import { Fragment, type ReactNode } from 'react';
  * Xuống dòng = xuống dòng; dòng trống = đoạn mới.
  */
 
+/** Tên miền của chính website (cũ và mới): link tuyệt đối tới đây được đổi thành đường dẫn nội bộ. */
+const OWN_HOST = /^(www\.)?cudahomeland\.(vn|com)$/i;
+
+/** Link tuyệt đối về chính website → đường dẫn "/…" (link nội bộ, không đi vòng qua chuyển hướng tên miền cũ; bỏ tham số utm_*). */
+function ownPath(u: string): string | null {
+  try {
+    const x = new URL(u);
+    if (!OWN_HOST.test(x.hostname)) return null;
+    for (const k of [...x.searchParams.keys()]) if (/^utm_/i.test(k)) x.searchParams.delete(k);
+    return x.pathname + x.search + x.hash;
+  } catch {
+    return null;
+  }
+}
+
 /** Chỉ cho phép liên kết http(s) hoặc đường dẫn nội bộ "/…" (chặn javascript:, data:, //host…). */
 export function safeUrl(raw: string): string | null {
   const u = raw.trim();
-  if (/^https?:\/\/[^\s]+$/i.test(u)) return u;
+  if (/^https?:\/\/[^\s]+$/i.test(u)) return ownPath(u) ?? u;
   if (/^\/(?!\/)[^\s]*$/.test(u)) return u;
   return null;
 }
