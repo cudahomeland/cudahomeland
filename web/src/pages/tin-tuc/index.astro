@@ -1,45 +1,13 @@
 ---
-import Base from '@/layouts/Base.astro';
-import SsrHeader from '@/partials/SsrHeader.astro';
-import NewsList from '@/islands/NewsList';
-import { apiGet, clip, fmtDate } from '@/server/api';
-import { catKey, catProjectId, findCat, isUuid, type NewsCategories, type NewsSummary, type Page } from '@/shared/types';
+import NewsListPage from '@/partials/NewsListPage.astro';
+import { apiGet } from '@/server/api';
+import { catKey, findCat, newsCatHref, type NewsCategories } from '@/shared/types';
 
-const cat = Astro.url.searchParams.get('du-an') ?? '';
-const groups = cat && cat !== 'chung' ? (await apiGet<NewsCategories>('/news-categories'))?.groups ?? [] : [];
-// Link cũ ?du-an=<id dự án> → 301 về ?du-an=<tên dự án không dấu>
-const old = isUuid(cat) ? findCat(groups, cat) : undefined;
-if (old) return Astro.redirect(`/tin-tuc?du-an=${catKey(old)}`, 301);
-const projectId = catProjectId(groups, cat) ?? '';
-const data = await apiGet<Page<NewsSummary>>(`/news?limit=30${projectId ? `&projectId=${encodeURIComponent(projectId)}` : ''}`);
-const items = data?.items ?? [];
-const jsonLd = {
-  '@context': 'https://schema.org',
-  '@type': 'CollectionPage',
-  name: 'Tin tức',
-  inLanguage: 'vi-VN',
-  mainEntity: {
-    '@type': 'ItemList',
-    itemListElement: items.map((n, i) => ({ '@type': 'ListItem', position: i + 1, url: new URL(`/tin-tuc/${n.slug}`, Astro.site).href, name: n.title })),
-  },
-};
-Astro.response.headers.set('Cache-Control', 'public, max-age=60, s-maxage=300');
+// Link cũ ?du-an=<id | tên | chung> → 301 về /tin-tuc/<tên dự án không dấu> hoặc /tin-tuc/tin-chung
+const cat = Astro.url.searchParams.get('du-an');
+if (cat !== null) {
+  const g = cat === 'chung' ? { projectId: null, projectName: '' } : findCat((await apiGet<NewsCategories>('/news-categories'))?.groups ?? [], cat);
+  return Astro.redirect(g ? newsCatHref(catKey(g)) : '/tin-tuc', 301);
+}
 ---
-<Base title="Tin tức" description="Tin tức, tiến độ và chính sách bán hàng các dự án bất động sản của CUDA Home Land." jsonLd={jsonLd} noindex={!!Astro.url.search && !cat}>
-  <div id="ssr" class="ssr">
-    <SsrHeader />
-    <h1>Tin tức</h1>
-    <ul class="cards">
-      {items.map((n) => (
-        <li>
-          {n.coverUrl && <img src={n.coverUrl} alt={n.title} loading="lazy" width="320" height="180" />}
-          <h2><a href={`/tin-tuc/${n.slug}`}>{n.title}</a></h2>
-          <p><time datetime={n.publishedAt ?? undefined}>{fmtDate(n.publishedAt)}</time></p>
-          {n.summary && <p>{clip(n.summary, 200)}</p>}
-        </li>
-      ))}
-    </ul>
-    {items.length === 0 && <p>Chưa có bài viết.</p>}
-  </div>
-  <NewsList client:only="react" url={Astro.url.pathname + Astro.url.search} />
-</Base>
+<NewsListPage projectId="" />

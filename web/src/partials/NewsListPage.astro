@@ -1,0 +1,63 @@
+---
+// Trang danh sách tin: /tin-tuc (tất cả), /tin-tuc/<tên dự án không dấu>, /tin-tuc/tin-chung. Render sẵn ở server cho SEO.
+import Base from '@/layouts/Base.astro';
+import SsrHeader from '@/partials/SsrHeader.astro';
+import NewsList from '@/islands/NewsList';
+import { apiGet, clip, fmtDate } from '@/server/api';
+import type { NewsSummary, Page } from '@/shared/types';
+
+interface Props {
+  /** '' = tất cả, 'none' = tin chung, còn lại = id dự án */
+  projectId: string;
+  /** Tên nhóm (dự án / Tin chung); không có = tất cả tin */
+  name?: string;
+}
+const { projectId, name } = Astro.props;
+const data = await apiGet<Page<NewsSummary>>(`/news?limit=30${projectId ? `&projectId=${encodeURIComponent(projectId)}` : ''}`);
+const items = data?.items ?? [];
+const title = name ? `Tin tức ${name}` : 'Tin tức';
+const description = name
+  ? `Tin tức, tiến độ, pháp lý và chính sách bán hàng ${name} – cập nhật bởi CUDA Home Land.`
+  : 'Tin tức, tiến độ và chính sách bán hàng các dự án bất động sản của CUDA Home Land.';
+const jsonLd = [
+  {
+    '@context': 'https://schema.org',
+    '@type': 'CollectionPage',
+    name: title,
+    inLanguage: 'vi-VN',
+    mainEntity: {
+      '@type': 'ItemList',
+      itemListElement: items.map((n, i) => ({ '@type': 'ListItem', position: i + 1, url: new URL(`/tin-tuc/${n.slug}`, Astro.site).href, name: n.title })),
+    },
+  },
+  ...(name ? [{
+    '@context': 'https://schema.org',
+    '@type': 'BreadcrumbList',
+    itemListElement: [
+      { '@type': 'ListItem', position: 1, name: 'Trang chủ', item: new URL('/', Astro.site).href },
+      { '@type': 'ListItem', position: 2, name: 'Tin tức', item: new URL('/tin-tuc', Astro.site).href },
+      { '@type': 'ListItem', position: 3, name, item: new URL(Astro.url.pathname, Astro.site).href },
+    ],
+  }] : []),
+];
+Astro.response.headers.set('Cache-Control', 'public, max-age=60, s-maxage=300');
+---
+<Base title={title} description={description} jsonLd={jsonLd} noindex={!!Astro.url.search}>
+  <div id="ssr" class="ssr">
+    <SsrHeader />
+    {name && <p class="crumbs"><a href="/">Trang chủ</a> › <a href="/tin-tuc">Tin tức</a></p>}
+    <h1>{title}</h1>
+    <ul class="cards">
+      {items.map((n) => (
+        <li>
+          {n.coverUrl && <img src={n.coverUrl} alt={n.title} loading="lazy" width="320" height="180" />}
+          <h2><a href={`/tin-tuc/${n.slug}`}>{n.title}</a></h2>
+          <p><time datetime={n.publishedAt ?? undefined}>{fmtDate(n.publishedAt)}</time></p>
+          {n.summary && <p>{clip(n.summary, 200)}</p>}
+        </li>
+      ))}
+    </ul>
+    {items.length === 0 && <p>Chưa có bài viết.</p>}
+  </div>
+  <NewsList client:only="react" url={Astro.url.pathname + Astro.url.search} />
+</Base>

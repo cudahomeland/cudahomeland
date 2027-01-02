@@ -490,7 +490,16 @@ export const projectSlug = (p: { name: string; id: string }) => slugify(p.name) 
 
 /** Giá trị ?du-an= ở trang Tin tức / Kho tài liệu: tên dự án không dấu (vd khu-do-thi-thanh-ha); "chung" = không thuộc dự án. */
 export const catKey = (g: { projectId: string | null; projectName: string }) => (g.projectId ? projectSlug({ id: g.projectId, name: g.projectName }) : 'chung');
-export const newsListHref = (p: { id: string; name: string }) => `/tin-tuc?du-an=${projectSlug(p)}`;
+/** Link danh sách tin theo nhóm (khoá catKey): /tin-tuc/<tên dự án không dấu>, /tin-tuc/tin-chung; '' = tất cả. */
+export const newsCatHref = (key: string) => (key ? `/tin-tuc/${key === 'chung' ? 'tin-chung' : key}` : '/tin-tuc');
+export const newsListHref = (p: { id: string; name: string }) => newsCatHref(projectSlug(p));
+/** Khoá nhóm từ đường dẫn /tin-tuc/<x> ('tin-chung' → 'chung'); trang khác → ''. */
+export function newsCatFromPath(path: string): string {
+  const m = /^\/tin-tuc\/([^/]+)$/.exec(path);
+  if (!m) return '';
+  const x = decodeURIComponent(m[1]);
+  return x === 'tin-chung' ? 'chung' : x;
+}
 export const docsListHref = (p: { id: string; name: string }) => `/tai-lieu?du-an=${projectSlug(p)}`;
 export const isUuid = (s: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
 /** Nhóm ứng với ?du-an= (tên không dấu; link cũ dùng id dự án). */

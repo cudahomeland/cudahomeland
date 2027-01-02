@@ -85,7 +85,7 @@ export default function NewsArticlePage() {
             <span>›</span>
             {n.projects.length ? n.projects.map((p, i) => (
               <span key={p.id}>{i > 0 && ', '}<Link href={newsListHref(p)}>{p.name}</Link></span>
-            )) : <Link href="/tin-tuc?du-an=chung">Tin chung</Link>}
+            )) : <Link href="/tin-tuc/tin-chung">Tin chung</Link>}
           </nav>
           {n.featured && <span className="art-badge">⭐ Tin nổi bật</span>}
           <h1 className={n.title.length > 90 ? 'long' : n.title.length > 60 ? 'mid' : undefined}>{n.title}</h1>

@@ -31,9 +31,10 @@ function useHref(): string {
 // Chuyển trang không tải lại: trong khu quản trị, hoặc chỉ đổi tham số lọc (?…) trên cùng một trang
 const spa = (from: string, to: string) => from === to || (from.startsWith("/admin") && to.startsWith("/admin"));
 
-export function navigate(href: string, replace = false, scroll = true) {
+/** force: người gọi biết trang đích dùng chung màn hình hiện tại (vd tab Tin tức /tin-tuc ↔ /tin-tuc/<nhóm>) → không tải lại. */
+export function navigate(href: string, replace = false, scroll = true, force = false) {
   const url = new URL(href, window.location.href);
-  if (url.origin !== window.location.origin || !spa(window.location.pathname, url.pathname)) {
+  if (url.origin !== window.location.origin || !(force || spa(window.location.pathname, url.pathname))) {
     if (replace) window.location.replace(url.href);
     else window.location.assign(url.href);
     return;
@@ -60,8 +61,8 @@ export function useParams<T extends Record<string, string> = Record<string, stri
 }
 
 const router = {
-  push: (href: string, o?: { scroll?: boolean }) => navigate(href, false, o?.scroll ?? true),
-  replace: (href: string, o?: { scroll?: boolean }) => navigate(href, true, o?.scroll ?? true),
+  push: (href: string, o?: { scroll?: boolean; spa?: boolean }) => navigate(href, false, o?.scroll ?? true, o?.spa),
+  replace: (href: string, o?: { scroll?: boolean; spa?: boolean }) => navigate(href, true, o?.scroll ?? true, o?.spa),
   back: () => window.history.back(),
   forward: () => window.history.forward(),
   refresh: () => window.location.reload(),

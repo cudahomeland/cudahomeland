@@ -4,13 +4,22 @@ import SsrHeader from '@/partials/SsrHeader.astro';
 import NewsArticle from '@/islands/NewsArticle';
 import { Markdown } from '@/lib/markdown';
 import { apiGet, clip, fmtDate, SITE_NAME } from '@/server/api';
-import type { NewsDetail } from '@/shared/types';
+import NewsListPage from '@/partials/NewsListPage.astro';
+import { catKey, findCat, newsCatHref, type NewsCategories, type NewsDetail } from '@/shared/types';
 
 const slug = Astro.params.slug ?? '';
-const n = await apiGet<NewsDetail>(`/news/${encodeURIComponent(slug)}`);
+// /tin-tuc/<tên dự án không dấu> và /tin-tuc/tin-chung là trang danh sách tin theo nhóm (ưu tiên hơn bài trùng tên)
+const [art, cats] = await Promise.all([
+  slug === 'tin-chung' ? null : apiGet<NewsDetail>(`/news/${encodeURIComponent(slug)}`),
+  apiGet<NewsCategories>('/news-categories'),
+]);
+const group = slug === 'tin-chung' ? { projectId: null, projectName: 'Tin chung' } : findCat((cats?.groups ?? []).filter((g) => g.projectId), slug);
+const n = group ? null : art;
+// /tin-tuc/<id dự án> → link theo tên
+if (group && group.projectId && catKey(group) !== slug) return Astro.redirect(newsCatHref(catKey(group)), 301);
 // Link cũ / tiêu đề đã đổi → chuyển 301 về link hiện tại của bài
 if (n && n.slug && n.slug !== slug) return Astro.redirect(`/tin-tuc/${n.slug}`, 301);
-if (!n) {
+if (!n && !group) {
   Astro.response.status = 404;
 }
 const url = new URL(`/tin-tuc/${slug}`, Astro.site).href;
@@ -43,6 +52,7 @@ const jsonLd = n
   : undefined;
 if (n) Astro.response.headers.set('Cache-Control', 'public, max-age=60, s-maxage=600');
 ---
+{group ? <NewsListPage projectId={group.projectId ?? 'none'} name={group.projectName} /> : (
 <Base
   title={n ? n.title : 'Không tìm thấy bài viết'}
   description={n ? clip(n.summary || n.content) : undefined}
@@ -82,3 +92,4 @@ if (n) Astro.response.headers.set('Cache-Control', 'public, max-age=60, s-maxage
   </div>
   <NewsArticle client:only="react" url={Astro.url.pathname} params={{ slug }} />
 </Base>
+)}

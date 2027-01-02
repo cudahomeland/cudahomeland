@@ -1,9 +1,9 @@
 'use client';
 
 import Link from 'next/link';
-import { useRouter, useSearchParams } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { Suspense, useEffect, useState } from 'react';
-import { catKey, catProjectId, findCat, isUuid, type NewsCategories, type NewsCategory, type NewsSummary, type Page } from '@/shared/types';
+import { catKey, catProjectId, findCat, newsCatFromPath, newsCatHref, type NewsCategories, type NewsCategory, type NewsSummary, type Page } from '@/shared/types';
 import { NewsCard, NewsHero, NewsMini, NewsTop } from '@/components/News';
 import { SiteFooter } from '@/components/SiteFooter';
 import { qs } from '@/lib/property';
@@ -25,14 +25,13 @@ async function getPage(params: Record<string, string | number>): Promise<Page<Ne
 }
 
 /**
- * Trang Tin tức: tab theo dự án (?du-an=<tên dự án không dấu> hoặc "chung"; link cũ ?du-an=<id> tự đổi sang tên).
+ * Trang Tin tức: tab theo dự án /tin-tuc/<tên dự án không dấu>, /tin-tuc/tin-chung (link cũ ?du-an= chuyển 301 ở server).
  * Không tìm kiếm: khối Tin nổi bật (tin lớn + tin bên cạnh) → Tin mới nhất (bỏ các tin đã hiện ở khối nổi bật) + cột Xem nhiều nhất.
  * Đang tìm kiếm: chỉ hiện kết quả.
  */
 function NewsList() {
   const router = useRouter();
-  const search = useSearchParams();
-  const cat = search.get('du-an') ?? '';
+  const cat = newsCatFromPath(usePathname());
   const [cats, setCats] = useState<NewsCategory[]>([]);
   const [catsLoaded, setCatsLoaded] = useState(false);
   const [all, setAll] = useState(0);
@@ -56,11 +55,6 @@ function NewsList() {
   }, [q]);
 
   const projectId = catProjectId(catsLoaded ? cats : null, cat);
-  // link cũ ?du-an=<id> → ?du-an=<tên dự án>
-  useEffect(() => {
-    const g = isUuid(cat) ? findCat(cats, cat) : undefined;
-    if (g) router.replace(`/tin-tuc?du-an=${catKey(g)}`, { scroll: false });
-  }, [cat, cats]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (projectId === null) return;
@@ -90,7 +84,8 @@ function NewsList() {
       .catch(() => setError('Không tải được tin tức. Vui lòng thử lại.'))
       .finally(() => setLoading(false));
   };
-  const pick = (c: string) => router.replace(c ? `/tin-tuc?du-an=${encodeURIComponent(c)}` : '/tin-tuc', { scroll: false });
+  // đổi tab không tải lại trang: /tin-tuc ↔ /tin-tuc/<nhóm> cùng một màn hình
+  const pick = (c: string) => router.replace(newsCatHref(c), { scroll: false, spa: true });
   const current = findCat(cats, cat);
 
   // Tin đã hiện ở khối nổi bật thì không lặp lại ở Tin mới nhất
