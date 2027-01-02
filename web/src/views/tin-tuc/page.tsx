@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useEffect, useState } from 'react';
-import type { NewsCategories, NewsCategory, NewsSummary, Page } from '@/shared/types';
+import { catKey, catProjectId, findCat, isUuid, type NewsCategories, type NewsCategory, type NewsSummary, type Page } from '@/shared/types';
 import { NewsCard, NewsHero, NewsMini, NewsTop } from '@/components/News';
 import { SiteFooter } from '@/components/SiteFooter';
 import { qs } from '@/lib/property';
@@ -25,7 +25,7 @@ async function getPage(params: Record<string, string | number>): Promise<Page<Ne
 }
 
 /**
- * Trang Tin tức: tab theo dự án (?du-an=<id> hoặc "chung").
+ * Trang Tin tức: tab theo dự án (?du-an=<tên dự án không dấu> hoặc "chung"; link cũ ?du-an=<id> tự đổi sang tên).
  * Không tìm kiếm: khối Tin nổi bật (tin lớn + tin bên cạnh) → Tin mới nhất (bỏ các tin đã hiện ở khối nổi bật) + cột Xem nhiều nhất.
  * Đang tìm kiếm: chỉ hiện kết quả.
  */
@@ -34,6 +34,7 @@ function NewsList() {
   const search = useSearchParams();
   const cat = search.get('du-an') ?? '';
   const [cats, setCats] = useState<NewsCategory[]>([]);
+  const [catsLoaded, setCatsLoaded] = useState(false);
   const [all, setAll] = useState(0);
   const [featured, setFeatured] = useState<NewsSummary[]>([]);
   const [popular, setPopular] = useState<NewsSummary[]>([]);
@@ -46,16 +47,23 @@ function NewsList() {
 
   useEffect(() => {
     fetch(`${API}/news-categories`).then((r) => (r.ok ? r.json() : null))
-      .then((c: NewsCategories | null) => { if (c) { setCats(c.groups); setAll(c.total); } }).catch(() => undefined);
+      .then((c: NewsCategories | null) => { if (c) { setCats(c.groups); setAll(c.total); } }).catch(() => undefined)
+      .finally(() => setCatsLoaded(true));
   }, []);
   useEffect(() => {
     const t = setTimeout(() => setQuery(q.trim()), 300);
     return () => clearTimeout(t);
   }, [q]);
 
-  const projectId = cat === 'chung' ? 'none' : cat;
+  const projectId = catProjectId(catsLoaded ? cats : null, cat);
+  // link cũ ?du-an=<id> → ?du-an=<tên dự án>
+  useEffect(() => {
+    const g = isUuid(cat) ? findCat(cats, cat) : undefined;
+    if (g) router.replace(`/tin-tuc?du-an=${catKey(g)}`, { scroll: false });
+  }, [cat, cats]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
+    if (projectId === null) return;
     let alive = true;
     setLoading(true);
     Promise.all([
@@ -75,6 +83,7 @@ function NewsList() {
   }, [projectId, query]);
 
   const more = () => {
+    if (projectId === null) return;
     setLoading(true);
     getPage({ projectId, q: query, limit: PAGE, offset: items.length })
       .then((p) => { setItems((x) => [...x, ...p.items]); setTotal(p.total); })
@@ -82,7 +91,7 @@ function NewsList() {
       .finally(() => setLoading(false));
   };
   const pick = (c: string) => router.replace(c ? `/tin-tuc?du-an=${encodeURIComponent(c)}` : '/tin-tuc', { scroll: false });
-  const current = cats.find((c) => (c.projectId ?? 'chung') === cat);
+  const current = findCat(cats, cat);
 
   // Tin đã hiện ở khối nổi bật thì không lặp lại ở Tin mới nhất
   const shown = new Set(featured.map((n) => n.id));
@@ -103,8 +112,8 @@ function NewsList() {
           <nav className="news-cats" aria-label="Phân loại theo dự án">
             <button aria-pressed={!cat} onClick={() => pick('')}>Tất cả <small>{all}</small></button>
             {cats.map((c) => {
-              const key = c.projectId ?? 'chung';
-              return <button key={key} aria-pressed={cat === key} onClick={() => pick(key)}>{c.projectName} <small>{c.count}</small></button>;
+              const key = catKey(c);
+              return <button key={key} aria-pressed={current === c} onClick={() => pick(key)}>{c.projectName} <small>{c.count}</small></button>;
             })}
           </nav>
         )}

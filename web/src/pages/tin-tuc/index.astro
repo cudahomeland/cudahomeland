@@ -3,10 +3,14 @@ import Base from '@/layouts/Base.astro';
 import SsrHeader from '@/partials/SsrHeader.astro';
 import NewsList from '@/islands/NewsList';
 import { apiGet, clip, fmtDate } from '@/server/api';
-import type { NewsSummary, Page } from '@/shared/types';
+import { catKey, catProjectId, findCat, isUuid, type NewsCategories, type NewsSummary, type Page } from '@/shared/types';
 
 const cat = Astro.url.searchParams.get('du-an') ?? '';
-const projectId = cat === 'chung' ? 'none' : cat;
+const groups = cat && cat !== 'chung' ? (await apiGet<NewsCategories>('/news-categories'))?.groups ?? [] : [];
+// Link cũ ?du-an=<id dự án> → 301 về ?du-an=<tên dự án không dấu>
+const old = isUuid(cat) ? findCat(groups, cat) : undefined;
+if (old) return Astro.redirect(`/tin-tuc?du-an=${catKey(old)}`, 301);
+const projectId = catProjectId(groups, cat) ?? '';
 const data = await apiGet<Page<NewsSummary>>(`/news?limit=30${projectId ? `&projectId=${encodeURIComponent(projectId)}` : ''}`);
 const items = data?.items ?? [];
 const jsonLd = {

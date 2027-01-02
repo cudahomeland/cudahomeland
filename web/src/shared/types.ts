@@ -488,6 +488,28 @@ export function slugify(s: string): string {
 /** Phần tên dự án trong link /du-an/<slug> */
 export const projectSlug = (p: { name: string; id: string }) => slugify(p.name) || p.id.slice(0, 8);
 
+/** Giá trị ?du-an= ở trang Tin tức / Kho tài liệu: tên dự án không dấu (vd khu-do-thi-thanh-ha); "chung" = không thuộc dự án. */
+export const catKey = (g: { projectId: string | null; projectName: string }) => (g.projectId ? projectSlug({ id: g.projectId, name: g.projectName }) : 'chung');
+export const newsListHref = (p: { id: string; name: string }) => `/tin-tuc?du-an=${projectSlug(p)}`;
+export const docsListHref = (p: { id: string; name: string }) => `/tai-lieu?du-an=${projectSlug(p)}`;
+export const isUuid = (s: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
+/** Nhóm ứng với ?du-an= (tên không dấu; link cũ dùng id dự án). */
+export function findCat<T extends { projectId: string | null; projectName: string }>(groups: T[], cat: string): T | undefined {
+  if (!cat) return undefined;
+  return groups.find((g) => catKey(g) === cat || (g.projectId !== null && g.projectId === cat));
+}
+/**
+ * projectId gửi API cho ?du-an=: "" = tất cả, "none" = tin/tài liệu chung, null = đang chờ tải danh sách nhóm để đổi tên ra id.
+ * Tên không khớp nhóm nào → gửi nguyên chuỗi (API trả rỗng).
+ */
+export function catProjectId(groups: { projectId: string | null; projectName: string }[] | null, cat: string): string | null {
+  if (!cat) return '';
+  if (cat === 'chung') return 'none';
+  if (isUuid(cat)) return cat;
+  if (!groups) return null;
+  return findCat(groups, cat)?.projectId ?? cat;
+}
+
 /**
  * Link trang dự án (thân thiện SEO): /du-an/khu-do-thi-thanh-ha, kèm ?property=… / ?pano=… để mở thẳng sản phẩm, ảnh 360.
  * Thiếu tên → dùng id, trang sẽ chuyển 301 về link đầy đủ.

@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useEffect, useState } from 'react';
-import { DOCUMENT_CATEGORIES, type DocumentCategory, type DocumentGroups, type DocumentSummary, type Page } from '@/shared/types';
+import { DOCUMENT_CATEGORIES, catKey, catProjectId, findCat, isUuid, type DocumentCategory, type DocumentGroups, type DocumentSummary, type Page } from '@/shared/types';
 import { NewsTop } from '@/components/News';
 import { SiteFooter } from '@/components/SiteFooter';
 import { DocumentRow } from '@/components/Documents';
@@ -16,7 +16,7 @@ export default function DocumentsPage() {
   return <Suspense fallback={null}><DocumentList /></Suspense>;
 }
 
-/** Kho tài liệu: tab theo dự án (?du-an=<id> hoặc "chung"), lọc theo loại (?loai=), tìm kiếm, nút Xem thêm. */
+/** Kho tài liệu: tab theo dự án (?du-an=<tên dự án không dấu> hoặc "chung"; link cũ ?du-an=<id> tự đổi sang tên), lọc theo loại (?loai=), tìm kiếm, nút Xem thêm. */
 function DocumentList() {
   const router = useRouter();
   const search = useSearchParams();
@@ -24,6 +24,7 @@ function DocumentList() {
   const loaiRaw = search.get('loai') ?? '';
   const loai = loaiRaw in DOCUMENT_CATEGORIES ? (loaiRaw as DocumentCategory) : '';
   const [groups, setGroups] = useState<DocumentGroups['groups']>([]);
+  const [groupsLoaded, setGroupsLoaded] = useState(false);
   const [all, setAll] = useState(0);
   const [items, setItems] = useState<DocumentSummary[]>([]);
   const [total, setTotal] = useState(0);
@@ -34,14 +35,15 @@ function DocumentList() {
 
   useEffect(() => {
     fetch(`${API}/document-groups`).then((r) => (r.ok ? r.json() : null))
-      .then((g: DocumentGroups | null) => { if (g) { setGroups(g.groups); setAll(g.total); } }).catch(() => undefined);
+      .then((g: DocumentGroups | null) => { if (g) { setGroups(g.groups); setAll(g.total); } }).catch(() => undefined)
+      .finally(() => setGroupsLoaded(true));
   }, []);
   useEffect(() => {
     const t = setTimeout(() => setQuery(q.trim()), 300);
     return () => clearTimeout(t);
   }, [q]);
 
-  const projectId = cat === 'chung' ? 'none' : cat;
+  const projectId = catProjectId(groupsLoaded ? groups : null, cat);
   async function fetchPage(offset: number) {
     const r = await fetch(`${API}/documents${qs({ projectId, category: loai, q: query, limit: PAGE, offset })}`);
     if (!r.ok) throw new Error(String(r.status));
@@ -49,6 +51,7 @@ function DocumentList() {
   }
 
   useEffect(() => {
+    if (projectId === null) return;
     let alive = true;
     setLoading(true);
     fetchPage(0)
@@ -60,6 +63,7 @@ function DocumentList() {
   }, [projectId, loai, query]);
 
   const more = () => {
+    if (projectId === null) return;
     setLoading(true);
     fetchPage(items.length)
       .then((p) => { setItems((x) => [...x, ...p.items]); setTotal(p.total); })
@@ -72,7 +76,12 @@ function DocumentList() {
     if (l) p.set('loai', l);
     router.replace(p.size ? `/tai-lieu?${p}` : '/tai-lieu', { scroll: false });
   };
-  const current = groups.find((c) => (c.projectId ?? 'chung') === cat);
+  const current = findCat(groups, cat);
+  // link cũ ?du-an=<id> → ?du-an=<tên dự án>
+  useEffect(() => {
+    const g = isUuid(cat) ? findCat(groups, cat) : undefined;
+    if (g) go(catKey(g), loai);
+  }, [cat, groups]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <div className="pd-shell">
@@ -87,8 +96,8 @@ function DocumentList() {
           <nav className="news-cats" aria-label="Phân loại theo dự án">
             <button aria-pressed={!cat} onClick={() => go('', loai)}>Tất cả <small>{all}</small></button>
             {groups.map((c) => {
-              const key = c.projectId ?? 'chung';
-              return <button key={key} aria-pressed={cat === key} onClick={() => go(key, loai)}>{c.projectName} <small>{c.count}</small></button>;
+              const key = catKey(c);
+              return <button key={key} aria-pressed={current === c} onClick={() => go(key, loai)}>{c.projectName} <small>{c.count}</small></button>;
             })}
           </nav>
         )}

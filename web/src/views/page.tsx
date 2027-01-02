@@ -327,8 +327,8 @@ export default function HomePage() {
                   ⤢ Xem toàn dự án
                 </button>
               </div>
-              <ProjectNews projectId={project.id} />
-              <ProjectDocumentsLink projectId={project.id} />
+              <ProjectNews projectId={project.id} projectName={project.name} />
+              <ProjectDocumentsLink projectId={project.id} projectName={project.name} />
               {mode === '3d' && (
                 <div className="scene-side">
                   <h3>Chế độ 3D</h3>

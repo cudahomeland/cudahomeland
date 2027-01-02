@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
-import { projectHref, type NewsDetail, type NewsSummary, type Page } from '@/shared/types';
+import { docsListHref, newsListHref, projectHref, type NewsDetail, type NewsSummary, type Page } from '@/shared/types';
 import { NewsCard, NewsMini, NewsTop, recordNewsView } from '@/components/News';
 import { SiteFooter } from '@/components/SiteFooter';
 import { ConsultCard } from '@/components/ConsultCard';
@@ -84,7 +84,7 @@ export default function NewsArticlePage() {
             <Link href="/tin-tuc">Tin tức</Link>
             <span>›</span>
             {n.projects.length ? n.projects.map((p, i) => (
-              <span key={p.id}>{i > 0 && ', '}<Link href={`/tin-tuc?du-an=${p.id}`}>{p.name}</Link></span>
+              <span key={p.id}>{i > 0 && ', '}<Link href={newsListHref(p)}>{p.name}</Link></span>
             )) : <Link href="/tin-tuc?du-an=chung">Tin chung</Link>}
           </nav>
           {n.featured && <span className="art-badge">⭐ Tin nổi bật</span>}
@@ -122,7 +122,7 @@ export default function NewsArticlePage() {
             {n.projects.length > 0 && (
               <div className="art-foot-tags">
                 <span className="muted">Dự án:</span>
-                {n.projects.map((p) => <Link key={p.id} className="news-tag" href={`/tin-tuc?du-an=${p.id}`}>{p.name}</Link>)}
+                {n.projects.map((p) => <Link key={p.id} className="news-tag" href={newsListHref(p)}>{p.name}</Link>)}
               </div>
             )}
             <div className="art-foot-share">
@@ -140,8 +140,8 @@ export default function NewsArticlePage() {
               <small>Dự án trong bài</small>
               <h3>{p.name}</h3>
               <a className="btn primary" href={projectHref(p)}>📍 Xem trên bản đồ</a>
-              <Link className="btn" href={`/tin-tuc?du-an=${p.id}`}>Tin tức dự án</Link>
-              <Link className="btn ghost" href={`/tai-lieu?du-an=${p.id}`}>📁 Tài liệu dự án</Link>
+              <Link className="btn" href={newsListHref(p)}>Tin tức dự án</Link>
+              <Link className="btn ghost" href={docsListHref(p)}>📁 Tài liệu dự án</Link>
             </section>
           ))}
 

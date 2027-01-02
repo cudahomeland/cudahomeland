@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect, useState } from 'react';
-import type { NewsSummary } from '@/shared/types';
+import { newsListHref, type NewsSummary } from '@/shared/types';
 import { fmtNewsDate } from '@/lib/markdown';
 import { fmtViews } from '@/lib/property';
 import { SocialLinksBar } from './Social';
@@ -87,7 +87,7 @@ export function recordNewsView(id: string): Promise<number | null> {
 }
 
 /** Tin mới nhất của dự án đang chọn (cột bên trái trang bản đồ). Không có tin thì không hiện gì. */
-export function ProjectNews({ projectId }: { projectId: string }) {
+export function ProjectNews({ projectId, projectName }: { projectId: string; projectName: string }) {
   const [items, setItems] = useState<NewsSummary[]>([]);
   const [total, setTotal] = useState(0);
   useEffect(() => {
@@ -109,7 +109,7 @@ export function ProjectNews({ projectId }: { projectId: string }) {
           <span><b>{n.title}</b><small className="muted">{fmtNewsDate(n.publishedAt)}</small></span>
         </Link>
       ))}
-      {total > items.length && <Link href={`/tin-tuc?du-an=${projectId}`} className="small">Xem tất cả {total} tin →</Link>}
+      {total > items.length && <Link href={newsListHref({ id: projectId, name: projectName })} className="small">Xem tất cả {total} tin →</Link>}
     </div>
   );
 }

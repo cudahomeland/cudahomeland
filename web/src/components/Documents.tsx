@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
-import { DOCUMENT_CATEGORIES, documentHref, type DocumentFile, type DocumentSummary } from '@/shared/types';
+import { DOCUMENT_CATEGORIES, docsListHref, documentHref, type DocumentFile, type DocumentSummary } from '@/shared/types';
 import { fmtNewsDate } from '@/lib/markdown';
 
 const API = process.env.NEXT_PUBLIC_API_URL || '/api/v1';
@@ -49,7 +49,7 @@ export function DocumentRow({ d }: { d: DocumentSummary }) {
         {d.description && <p>{d.description}</p>}
         <div className="doc-meta">
           {d.projects.length ? d.projects.map((p) => (
-            <Link key={p.id} href={`/tai-lieu?du-an=${p.id}`} className="news-tag">{p.name}</Link>
+            <Link key={p.id} href={docsListHref(p)} className="news-tag">{p.name}</Link>
           )) : <span className="news-tag">Tài liệu chung</span>}
           <span className="doc-cat">{DOCUMENT_CATEGORIES[d.category]}</span>
           <small className="muted">
@@ -129,7 +129,7 @@ export function DocumentViewer({ d, onClose }: { d: DocumentSummary; onClose: ()
 }
 
 /** Dòng "Tài liệu dự án (N)" ở cột trái trang bản đồ khi chọn dự án. Không có tài liệu thì không hiện. */
-export function ProjectDocumentsLink({ projectId }: { projectId: string }) {
+export function ProjectDocumentsLink({ projectId, projectName }: { projectId: string; projectName: string }) {
   const [total, setTotal] = useState(0);
   useEffect(() => {
     let alive = true;
@@ -142,7 +142,7 @@ export function ProjectDocumentsLink({ projectId }: { projectId: string }) {
   }, [projectId]);
   if (!total) return null;
   return (
-    <Link href={`/tai-lieu?du-an=${projectId}`} className="side-docs">
+    <Link href={docsListHref({ id: projectId, name: projectName })} className="side-docs">
       📁 Tài liệu dự án <small>{total}</small>
     </Link>
   );

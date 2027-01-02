@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { DOCUMENT_CATEGORIES, type AdminDocument, type AdminProject, type DocumentCategory, type DocumentFile } from '@/shared/types';
+import { DOCUMENT_CATEGORIES, docsListHref, type AdminDocument, type AdminProject, type DocumentCategory, type DocumentFile } from '@/shared/types';
 import { api, formatBytes, NEWS_STATUS_LABEL, upload } from '@/lib/api';
 import { fmtNewsDate } from '@/lib/markdown';
 import { FileBadge, fmtSize, VIEWABLE } from '@/components/Documents';
@@ -194,7 +194,7 @@ export default function DocumentEditorPage() {
           <h1>{docId ? 'Sửa tài liệu' : 'Thêm tài liệu'} {doc && <span className={`badge s-${status}`}>{NEWS_STATUS_LABEL[status]}</span>}</h1>
         </div>
         <div className="row wrap">
-          {status === 'published' && <a className="btn ghost" href={`/tai-lieu?du-an=${doc?.projects[0]?.id ?? 'chung'}`} target="_blank" rel="noreferrer">Xem trên web ↗</a>}
+          {status === 'published' && <a className="btn ghost" href={doc?.projects[0] ? docsListHref(doc.projects[0]) : '/tai-lieu?du-an=chung'} target="_blank" rel="noreferrer">Xem trên web ↗</a>}
           {!readOnly && <button className="btn" disabled={!!busy} onClick={saveDraft}>{busy === 'save' ? 'Đang lưu…' : status === 'published' ? 'Lưu thay đổi' : 'Lưu nháp'}</button>}
           {canPublish && status === 'draft' && <button className="btn primary" disabled={!!busy || !doc?.fileUrl} title={doc?.fileUrl ? '' : 'Cần tải file lên trước'} onClick={publish}>{busy === 'publish' ? 'Đang đăng…' : 'Đăng tài liệu'}</button>}
           {canPublish && status === 'published' && <button className="btn" disabled={!!busy} onClick={() => action('unpublish', 'Gỡ tài liệu khỏi Kho tài liệu? Tài liệu chuyển về Nháp.', 'Đã gỡ, tài liệu đang ở trạng thái Nháp.')}>Gỡ xuống</button>}

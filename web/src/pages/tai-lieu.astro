@@ -3,7 +3,18 @@ import Base from '@/layouts/Base.astro';
 import SsrHeader from '@/partials/SsrHeader.astro';
 import Documents from '@/islands/Documents';
 import { apiGet, clip, fmtDate } from '@/server/api';
-import { DOCUMENT_CATEGORIES, documentHref, type DocumentSummary, type Page } from '@/shared/types';
+import { DOCUMENT_CATEGORIES, catKey, documentHref, findCat, isUuid, type DocumentGroups, type DocumentSummary, type Page } from '@/shared/types';
+
+// Link cũ ?du-an=<id dự án> → 301 về ?du-an=<tên dự án không dấu> (giữ ?loai=)
+const cat = Astro.url.searchParams.get('du-an') ?? '';
+if (isUuid(cat)) {
+  const g = findCat((await apiGet<DocumentGroups>('/document-groups'))?.groups ?? [], cat);
+  if (g) {
+    const u = new URL(Astro.url);
+    u.searchParams.set('du-an', catKey(g));
+    return Astro.redirect(u.pathname + u.search, 301);
+  }
+}
 
 const data = await apiGet<Page<DocumentSummary>>('/documents?limit=50');
 const items = data?.items ?? [];
